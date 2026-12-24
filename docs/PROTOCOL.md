@@ -78,7 +78,7 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 | `bangdao.xinao.meter.userCardInfo` | `task_source` | 9999 无 rtnData |
 | `bangdao.xinao.usercard.getUserCardList` | `task_source`, `query_type=1` | `{"rows": [{"cardNo","isDefault","userCardId"}], "total"}` |
 | `bangdao.xinao.meter.meterReading` | `task_source` | CSV 字符串数组：首行表头，其后每行一次抄表 |
-| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费），实测仅最近若干个月，未接入（预留） |
+| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费），实测仅返回最近若干个月，未接入（预留） |
 | `bangdao.xinao.meter.meterOrderTrend` | `task_source` | 预留 |
 | `bangdao.xinao.meter.paymentRecording` | `task_source` | CSV 字符串数组（过账日期,金额,备注） |
 | `bangdao.xinao.homePage.cardList` | （空） | `rtnData: []` |
@@ -106,7 +106,7 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 是否代收保险费,是
 点火日期,2015年3月10日
 上次抄表日期,2026年12月15日
-上次抄表月均气量,13方
+上次抄表月均气量,12方
 ```
 
 不带 `if_details` 时只返回前 5 行（卡号/姓名/地址/抄表方式/抄表月份）。
@@ -126,8 +126,8 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 
 ```
 抄表日期,表底数,用气量,气费,抄表方式
-2026年12月15日,156,13方,42.64元,远程抄表
-2026年11月15日,144,9方,29.52元,远程抄表
+2026年12月15日,156,12方,39.36元,远程抄表
+2026年11月15日,144,14方,45.92元,远程抄表
 ...
 ```
 
@@ -157,8 +157,8 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 
 ```
 抄表日期,燃气量,燃气费
-20261215,13,42.64
-20261115,9,29.52
+20261215,12,39.36
+20261115,14,45.92
 ...
 ```
 

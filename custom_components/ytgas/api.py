@@ -396,10 +396,11 @@ class YtGasApi:
         The live gateway returns ``rtnData`` as a list of CSV strings::
 
             ["抄表日期,表底数,用气量,气费,抄表方式",
-             "2026年12月15日,156,13方,42.64元,远程抄表", ...]
+             "2026年12月15日,156,12方,39.36元,远程抄表", ...]
 
         i.e. a header row followed by one row per monthly reading, newest
-        first.  The list can cover multiple years of history, which is what makes the year-to-date usage
+        first.  The list can cover multiple years of history on a live account,
+        which is what makes the year-to-date usage
         calculation possible.  A plain dict or a list of dicts is also
         accepted so the normaliser stays tolerant of API drift.
         """
@@ -422,7 +423,7 @@ class YtGasApi:
         ``rtnData`` is a CSV table (newest first)::
 
             ["抄表日期,燃气量,燃气费",
-             "20261215,13,42.64", ...]
+             "20261215,12,39.36", ...]
 
         On the live gateway this only returns the most recent months, not
         the whole year, so year usage is computed from the
@@ -523,7 +524,7 @@ def key_value_pairs(data: list[Any]) -> dict[str, str]:
 
 
 def parse_number(value: Any) -> float | None:
-    """Extract the first number from strings like ``"88元"`` / ``"13方"``."""
+    """Extract the first number from strings like ``"88元"`` / ``"12方"``."""
     if value is None or value == "":
         return None
     if isinstance(value, bool):

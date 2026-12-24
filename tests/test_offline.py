@@ -154,14 +154,14 @@ class TestApi(unittest.TestCase):
     def test_rows_from_table_parses_csv_strings(self):
         table = [
             "抄表日期,表底数,用气量,气费,抄表方式",
-            "2026年12月15日,156,13方,42.64元,远程抄表",
-            "2026年11月15日,144,9方,29.52元,远程抄表",
+            "2026年12月15日,156,12方,39.36元,远程抄表",
+            "2026年11月15日,144,14方,45.92元,远程抄表",
         ]
         rows = api.rows_from_table(table)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["表底数"], "156")
         self.assertEqual(rows[0]["抄表方式"], "远程抄表")
-        self.assertEqual(rows[1]["用气量"], "9方")
+        self.assertEqual(rows[1]["用气量"], "14方")
 
     def test_rows_from_table_accepts_dict_rows_and_ignores_blank_lines(self):
         rows = api.rows_from_table(["a,b", "", "1"])
@@ -204,7 +204,7 @@ class TestApi(unittest.TestCase):
 
     def test_parse_number_and_date(self):
         self.assertEqual(api.parse_number("88元"), 88.0)
-        self.assertEqual(api.parse_number("13方"), 13.0)
+        self.assertEqual(api.parse_number("12方"), 12.0)
         self.assertEqual(api.parse_number("3.28/3.88"), 3.28)
         self.assertIsNone(api.parse_number(""))
         self.assertIsNone(api.parse_number(None))
@@ -228,20 +228,20 @@ class TestApi(unittest.TestCase):
             "是否代收保险费,是",
             "点火日期,2015年3月10日",
             "上次抄表日期,2026年12月15日",
-            "上次抄表月均气量,13方",
+            "上次抄表月均气量,12方",
         ]
         user_info = {"cardInfo": card_info, "isBindCard": "T"}
         card = {"cardNo": "0000000001", "isDefault": "T", "userCardId": "u1"}
-        meter = {"抄表日期": "2026年12月15日", "表底数": "156", "用气量": "13方", "气费": "42.64元", "抄表方式": "远程抄表"}
+        meter = {"抄表日期": "2026年12月15日", "表底数": "156", "用气量": "12方", "气费": "39.36元", "抄表方式": "远程抄表"}
         summary = api.summary_from_payloads(card, user_info, meter)
         self.assertEqual(summary["card_no"], "0000000001")
         self.assertEqual(summary["balance"], 88.0)
         self.assertEqual(summary["owe"], 0.0)
         self.assertEqual(summary["gas_price"], 3.28)
         self.assertEqual(summary["last_reading"], 156.0)
-        self.assertEqual(summary["last_usage"], 13.0)
-        self.assertEqual(summary["last_fee"], 42.64)
-        self.assertEqual(summary["average_usage"], 13.0)
+        self.assertEqual(summary["last_usage"], 12.0)
+        self.assertEqual(summary["last_fee"], 39.36)
+        self.assertEqual(summary["average_usage"], 12.0)
         self.assertEqual(summary["last_reading_period"], "2026-12-15")
         self.assertEqual(summary["branch"], "示例营业厅")
         self.assertEqual(summary["reading_mode"], "远程抄表")
@@ -261,11 +261,11 @@ class TestApi(unittest.TestCase):
         rows = api.rows_from_table(
             [
                 "抄表日期,表底数,用气量,气费,抄表方式",
-                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
-                f"{this_year}年11月16日,284,9方,29.52元,远程抄表",
-                f"{this_year}年10月16日,276,5方,16.4元,远程抄表",
-                f"{this_year}年10月16日,276,5方,16.4元,远程抄表",
-                f"{last_year}年12月16日,200,11方,36.08元,远程抄表",
+                f"{this_year}年12月15日,296,12方,39.36元,远程抄表",
+                f"{this_year}年11月15日,284,14方,45.92元,远程抄表",
+                f"{this_year}年10月15日,276,9方,29.52元,远程抄表",
+                f"{this_year}年10月15日,276,9方,29.52元,远程抄表",
+                f"{last_year}年12月15日,200,9方,29.52元,远程抄表",
             ]
         )
         summary = api.summary_from_payloads({}, {}, rows)
@@ -283,28 +283,28 @@ class TestApi(unittest.TestCase):
         rows = api.rows_from_table(
             [
                 "抄表日期,表底数,用气量,气费,抄表方式",
-                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
-                f"{this_year}年11月16日,284,9方,29.52元,远程抄表",
+                f"{this_year}年12月15日,296,12方,39.36元,远程抄表",
+                f"{this_year}年11月15日,284,14方,45.92元,远程抄表",
             ]
         )
         summary = api.summary_from_payloads({}, {}, rows)
-        self.assertEqual(summary["year_usage"], 22.0)
+        self.assertEqual(summary["year_usage"], 26.0)
 
     def test_year_usage_falls_back_when_meter_was_reset(self):
         this_year = date.today().year
         last_year = this_year - 1
         rows = [
-            {"抄表日期": f"{this_year}年12月16日", "表底数": "15", "用气量": "8方"},
-            {"抄表日期": f"{this_year}年11月16日", "表底数": "10", "用气量": "13方"},
-            {"抄表日期": f"{last_year}年12月16日", "表底数": "500", "用气量": "9方"},
+            {"抄表日期": f"{this_year}年12月15日", "表底数": "15", "用气量": "7方"},
+            {"抄表日期": f"{this_year}年11月15日", "表底数": "10", "用气量": "12方"},
+            {"抄表日期": f"{last_year}年12月15日", "表底数": "500", "用气量": "8方"},
         ]
-        self.assertEqual(api.year_usage_from_readings(rows, this_year), 21.0)
+        self.assertEqual(api.year_usage_from_readings(rows, this_year), 19.0)
 
     def test_year_usage_accepts_chinese_date_and_single_row_dict(self):
         this_year = date.today().year
-        row = {"抄表日期": f"{this_year}年12月16日", "表底数": "156", "用气量": "13方"}
+        row = {"抄表日期": f"{this_year}年12月15日", "表底数": "156", "用气量": "12方"}
         summary = api.summary_from_payloads({}, {}, row)
-        self.assertEqual(summary["year_usage"], 13.0)
+        self.assertEqual(summary["year_usage"], 12.0)
 
     def test_year_fee_from_usage_is_progressive(self):
         # 第一档 0-300 m³ @3.28；第二档 300-420 m³ @3.88；第三档 >420 m³ @4.77
@@ -323,8 +323,8 @@ class TestApi(unittest.TestCase):
         rows = api.rows_from_table(
             [
                 "抄表日期,表底数,用气量,气费,抄表方式",
-                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
-                f"{last_year}年12月16日,200,11方,36.08元,远程抄表",
+                f"{this_year}年12月15日,296,12方,39.36元,远程抄表",
+                f"{last_year}年12月15日,200,9方,29.52元,远程抄表",
             ]
         )
         summary = api.summary_from_payloads({}, {}, rows)
@@ -496,7 +496,7 @@ class TestCall(unittest.TestCase):
             {"ret_code": 200, "ret_msg": "SUCCESS",
              "content": {"rtnFlag": "9999", "rtnData": [
                  "抄表日期,表底数,用气量,气费,抄表方式",
-                 "2026年12月15日,156,13方,42.64元,远程抄表",
+                 "2026年12月15日,156,12方,39.36元,远程抄表",
              ]}}
         )
         client = api.YtGasApi(session)
