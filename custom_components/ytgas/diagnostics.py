@@ -13,7 +13,7 @@ REDACT_KEYS = {
     "access_token", "accesstoken", "auth_token", "authtoken", "plat_uid", "platuid",
     "mobile", "phone", "telnumber", "sign", "encryptdata",
     "sms_code", "code", "user_id", "userid", "card_no", "cardno", "card_id", "cardid",
-    "user_name", "username", "address", "meter_no", "meterno", "useridcard",
+    "user_name", "username", "address", "useridcard",
     "metadata", "statusinfo", "status_info",
 }
 
@@ -24,7 +24,7 @@ def _mask_tail(value: Any) -> Any:
         return value
     return "**redacted**"
 SENSITIVE_ENTITY_KEYS = {
-    "card_no", "user_name", "address", "meter_no", "phone", "account",
+    "card_no", "user_name", "address", "phone", "account",
 }
 _EXC_CATEGORIES = {
     "YtGasAuthError": "auth",

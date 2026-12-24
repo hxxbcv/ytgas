@@ -60,9 +60,6 @@
       "gas_price": {
         "name": "Gas unit price"
       },
-      "status": {
-        "name": "Service status"
-      },
       "card_no": {
         "name": "Gas account number"
       },
@@ -72,9 +69,6 @@
       "address": {
         "name": "Service address"
       },
-      "meter_no": {
-        "name": "Meter number"
-      },
       "last_reading_period": {
         "name": "Last meter reading time"
       },
@@ -83,6 +77,9 @@
       },
       "last_fee": {
         "name": "Last billing period fee"
+      },
+      "year_usage": {
+        "name": "Year-to-date gas usage"
       },
       "average_usage": {
         "name": "Average monthly usage"

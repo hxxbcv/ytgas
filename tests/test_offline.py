@@ -14,6 +14,7 @@ import sys
 import types
 import unittest
 import urllib.parse
+from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STUB = os.path.join(ROOT, ".stub")
@@ -248,6 +249,35 @@ class TestApi(unittest.TestCase):
         # privacy: the masked phone/name from the server are fine to keep as-is
         self.assertEqual(summary["phone"], "138****0000")
         self.assertEqual(summary["user_name"], "*某")
+        # removed entities: status / meter_no are not part of the flattened payload
+        self.assertNotIn("status", summary)
+        self.assertNotIn("meter_no", summary)
+
+    def test_summary_year_usage_sums_only_current_year_rows(self):
+        this_year = date.today().year
+        last_year = this_year - 1
+        trend = api.rows_from_table(
+            [
+                "抄表日期,燃气量,燃气费",
+                f"{this_year}1215,13,42.64",
+                f"{this_year}1115,9,29.52",
+                f"{this_year}1115,9,29.52",
+                f"{last_year}1215,11,36.08",
+            ]
+        )
+        summary = api.summary_from_payloads({}, {}, {}, trend)
+        self.assertEqual(summary["year_usage"], 31.0)
+
+    def test_summary_year_usage_absent_when_no_current_year_rows(self):
+        trend = api.rows_from_table(["抄表日期,燃气量,燃气费", "19990115,1,3.28"])
+        summary = api.summary_from_payloads({}, {}, {}, trend)
+        self.assertNotIn("year_usage", summary)
+
+    def test_summary_year_usage_accepts_chinese_date_and_usage_header(self):
+        this_year = date.today().year
+        trend = [{"抄表日期": f"{this_year}年12月16日", "用气量": "13方"}]
+        summary = api.summary_from_payloads({}, {}, {}, trend)
+        self.assertEqual(summary["year_usage"], 13.0)
 
     def test_apply_login_tokens_keeps_numeric_plat_uid(self):
         client = api.YtGasApi(None)
@@ -447,6 +477,11 @@ class TestMapping(unittest.TestCase):
     def test_entity_unique_keys(self):
         keys = [e["key"] for e in mapping.ENTITIES]
         self.assertEqual(len(keys), len(set(keys)))
+
+    def test_removed_entities_are_gone(self):
+        keys = [e["key"] for e in mapping.ENTITIES]
+        self.assertNotIn("status", keys)
+        self.assertNotIn("meter_no", keys)
 
     def test_every_entity_has_translation_key(self):
         for ent in mapping.ENTITIES:
@@ -676,6 +711,9 @@ class TestCoordinator(unittest.TestCase):
 
             async def async_meter_reading(self):
                 return {"lastReading": "7"}
+
+            async def async_meter_trend(self):
+                return []
 
         coord = coordinator_mod.YtGasCoordinator(_FakeHass(), entry, _StubApi())
         return coord, calls

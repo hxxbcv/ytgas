@@ -53,13 +53,6 @@ ENTITIES: list[dict] = [
         "icon": "mdi:currency-cny",
     },
     {
-        "key": "status",
-        "translation_key": "status",
-        "name": "用气状态",
-        "kind": "sensor",
-        "icon": "mdi:fire",
-    },
-    {
         "key": "card_no",
         "translation_key": "card_no",
         "name": "燃气户号",
@@ -79,13 +72,6 @@ ENTITIES: list[dict] = [
         "name": "用气地址",
         "kind": "sensor",
         "icon": "mdi:home-map-marker",
-    },
-    {
-        "key": "meter_no",
-        "translation_key": "meter_no",
-        "name": "表号",
-        "kind": "sensor",
-        "icon": "mdi:barcode",
     },
     {
         "key": "last_reading_period",
@@ -115,6 +101,17 @@ ENTITIES: list[dict] = [
         "state_class": "total_increasing",
         "precision": 2,
         "icon": "mdi:cash-check",
+    },
+    {
+        "key": "year_usage",
+        "translation_key": "year_usage",
+        "name": "本年度用气量",
+        "kind": "sensor",
+        "unit": "m³",
+        "device_class": "gas",
+        "state_class": "total",
+        "precision": 2,
+        "icon": "mdi:calendar-month",
     },
     {
         "key": "average_usage",
@@ -178,7 +175,16 @@ def to_state(entity: dict, payload: dict) -> tuple[object, dict]:
             value = 0.0
         return ("on" if value > 0 else "off"), {ATTR_RAW_VALUE: owe}
     value = payload.get(key)
-    if key in ("balance", "owe", "gas_price", "last_reading", "last_usage", "last_fee", "average_usage"):
+    if key in (
+        "balance",
+        "owe",
+        "gas_price",
+        "last_reading",
+        "last_usage",
+        "last_fee",
+        "average_usage",
+        "year_usage",
+    ):
         if value is not None:
             try:
                 value = float(value)

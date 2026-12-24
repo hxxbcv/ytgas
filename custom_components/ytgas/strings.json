@@ -60,9 +60,6 @@
       "gas_price": {
         "name": "燃气单价"
       },
-      "status": {
-        "name": "用气状态"
-      },
       "card_no": {
         "name": "燃气户号"
       },
@@ -72,9 +69,6 @@
       "address": {
         "name": "用气地址"
       },
-      "meter_no": {
-        "name": "表号"
-      },
       "last_reading_period": {
         "name": "最近抄表时间"
       },
@@ -83,6 +77,9 @@
       },
       "last_fee": {
         "name": "本期气费"
+      },
+      "year_usage": {
+        "name": "本年度用气量"
       },
       "average_usage": {
         "name": "月均气量"

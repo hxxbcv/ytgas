@@ -78,7 +78,7 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 | `bangdao.xinao.meter.userCardInfo` | `task_source` | 9999 无 rtnData |
 | `bangdao.xinao.usercard.getUserCardList` | `task_source`, `query_type=1` | `{"rows": [{"cardNo","isDefault","userCardId"}], "total"}` |
 | `bangdao.xinao.meter.meterReading` | `task_source` | CSV 字符串数组：首行表头，其后每行一次抄表 |
-| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费） |
+| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费），仅当年抄表记录，用于 `year_usage` |
 | `bangdao.xinao.meter.meterOrderTrend` | `task_source` | 预留 |
 | `bangdao.xinao.meter.paymentRecording` | `task_source` | CSV 字符串数组（过账日期,金额,备注） |
 | `bangdao.xinao.homePage.cardList` | （空） | `rtnData: []` |
@@ -134,6 +134,23 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 `api.rows_from_table` 把表头与数据行配对成 dict 列表，`async_meter_reading`
 返回最近一行。
 
+### 3.4 `meterTrend`
+
+`rtnData` 同样是 CSV 字符串数组，但只含**当年**抄表记录（新→旧），列名与
+`meterReading` 不同：
+
+```
+抄表日期,燃气量,燃气费
+20261215,13,42.64
+20261115,9,29.52
+...
+```
+
+`api.summary_from_payloads(..., trend=[...])` 会先按 `rows_from_table` 解析，再把
+`燃气量`/`用气量` 列在当年（`抄表日期` 年份等于 `datetime.date.today().year`，
+支持 `20261215` 与 `2026年12月15日` 两种写法）的数值相加，写入 `year_usage`；
+`gas_price` 若缺失则用 `当前气价` 文本里的首个价格兜底。
+
 ## 4. 前端常量（非用户凭据）
 
 - SM2 请求加密公钥：见 `const.py` 的 `SM2_PUBLIC_KEY`
@@ -148,10 +165,11 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 - `getUserInfo`（`if_details="T"`）、`getUserCardList`（`query_type`）、`meterReading`
   的真实返回形状与字段名；
 - 响应解密链路（SM2 私钥 + base64 + JSON）。
+- `meterTrend`（`task_source=h5`）：只返回当年抄表记录，`抄表日期,燃气量,燃气费`。
 
 待确认：
 
 - `checkLogin` 的 5026 是方法名不存在还是权限问题，集成已改用 `userAuth` 判活；
 - 会话失效时的 `rtnFlag` 具体取值（`7011`/`7016` 来自前端推断，实测未触发）；
-- `meterTrend` / `meterOrderTrend` / `paymentRecording` 暂时未接入实体（只保留 API 方法）；
+- `meterOrderTrend` / `paymentRecording` 暂时未接入实体（只保留 API 方法）；
 - `content` 不是合法 JSON 时按错误处理（`rtnFlag` 为空不视为成功）。

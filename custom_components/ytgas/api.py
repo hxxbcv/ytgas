@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import urllib.parse
+from datetime import date
 from typing import Any
 
 try:  # aiohttp is provided by Home Assistant at runtime
@@ -406,9 +407,27 @@ class YtGasApi:
             return data
         return {}
 
-    async def async_meter_trend(self) -> Any:
-        """Reserved for future use; not called by the coordinator (unverified)."""
-        return await self.call_data(METHOD_METER_TREND, {"task_source": TASK_SOURCE})
+    async def async_meter_trend(self) -> list[dict[str, Any]]:
+        """Year-to-date meter trend (``meterTrend``).
+
+        ``rtnData`` is a CSV table limited to the *current* year, newest first::
+
+            ["抄表日期,燃气量,燃气费",
+             "20261215,13,42.64", ...]
+
+        Returns the parsed rows; a plain dict / list of dicts is accepted too.
+        """
+        data = await self.call_data(
+            METHOD_METER_TREND, {"task_source": TASK_SOURCE}
+        )
+        if isinstance(data, list):
+            return rows_from_table(data)
+        if isinstance(data, dict):
+            for key in ("rows", "list", "listData", "records"):
+                value = data.get(key)
+                if isinstance(value, list):
+                    return rows_from_table(value)
+        return []
 
     async def async_bill_details(self) -> Any:
         """Reserved for future use; not called by the coordinator (unverified)."""
@@ -523,6 +542,15 @@ def format_reading_date(value: str) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
+def year_of_date(value: Any) -> int | None:
+    """Extract the year from ``20261215`` / ``2026年12月15日`` / ``2026-12-15``."""
+    if not isinstance(value, str):
+        return None
+    normalised = format_reading_date(value)
+    match = re.match(r"(\d{4})-\d{2}-\d{2}$", normalised)
+    return int(match.group(1)) if match else None
+
+
 def pick_card(cards: list[dict[str, Any]], card_id: str | None) -> dict[str, Any] | None:
     """Pick the configured card, else the first/default one."""
     if not cards:
@@ -561,6 +589,7 @@ def summary_from_payloads(
     card: dict[str, Any] | None,
     user_info: dict[str, Any] | None = None,
     meter: dict[str, Any] | None = None,
+    trend: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Flatten the nested payloads into the values the entities read.
 
@@ -573,6 +602,7 @@ def summary_from_payloads(
     card = card or {}
     user_info = user_info or {}
     meter = meter or {}
+    trend = trend or []
 
     details_raw = user_info.get("cardInfo")
     if isinstance(details_raw, list):
@@ -589,9 +619,7 @@ def summary_from_payloads(
         ("owe", card, ("owe", "arrears", "oweMoney")),
         ("user_name", card, ("userName", "user_name")),
         ("address", card, ("address",)),
-        ("status", card, ("status", "cardStatus")),
         ("metadata", card, ("statusInfo",)),
-        ("meter_no", card, ("meterNo", "meter_no")),
         ("phone", user_info, ("phone",)),
         ("gas_price", card, ("price",)),
         ("last_reading", meter, ("lastReading",)),
@@ -611,7 +639,6 @@ def summary_from_payloads(
         ("user_name", ("姓名",)),
         ("address", ("地址",)),
         ("phone", ("联系方式",)),
-        ("meter_no", ("表号", "燃气表号")),
         ("last_reading", ("表底数",)),
         ("last_reading_period", ("上次抄表日期",)),
         ("gas_price", ("当前气价",)),
@@ -629,6 +656,27 @@ def summary_from_payloads(
         if value:
             out[target] = value
 
+    # --- meterTrend (current year only) -> year_usage -------------------- #
+    current_year = date.today().year
+    usage = 0.0
+    seen_usage = False
+    for row in trend:
+        if not isinstance(row, dict):
+            continue
+        row_year = year_of_date(row.get("抄表日期"))
+        if row_year is None:
+            row_year = year_of_date(row.get("日期") or row.get("lastReadingTime"))
+        if row_year != current_year:
+            continue
+        for name in ("燃气量", "用气量", "气量"):
+            value = parse_number(row.get(name))
+            if value is not None:
+                usage += value
+                seen_usage = True
+                break
+    if seen_usage:
+        out["year_usage"] = usage
+
     # --- meterReading CSV first row --------------------------------------- #
     if isinstance(meter, dict):
         for target, names in (
@@ -644,7 +692,16 @@ def summary_from_payloads(
             if value:
                 out[target] = value
 
-    for key in ("balance", "owe", "gas_price", "last_reading", "last_usage", "last_fee", "average_usage"):
+    for key in (
+        "balance",
+        "owe",
+        "gas_price",
+        "last_reading",
+        "last_usage",
+        "last_fee",
+        "average_usage",
+        "year_usage",
+    ):
         if key in out:
             num = parse_number(out[key])
             out[key] = num if num is not None else out[key]
