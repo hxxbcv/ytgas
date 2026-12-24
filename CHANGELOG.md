@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- 复审整改：文档/测试中的真实户号、门牌地址、姓名、手机号替换为虚构占位值
+- diagnostics 脱敏键补充 metadata/statusinfo/status_info
+- 组件 README 同步为已在线验证状态
+- 清理死代码（SM4、_as_int、未用导入）；rows_from_table 处理重复表头；parse_number 容忍千分位逗号
+
 ## 0.1.1
 
 - 修复短信登录：SM2 KDF 计数器从 1 开始、密文不带 `04` 前缀、`app_id` 置于外层明文并补空 token 字段
