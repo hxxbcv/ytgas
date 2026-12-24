@@ -380,42 +380,43 @@ class YtGasApi:
                     return value
         return []
 
-    async def async_meter_reading(self) -> dict[str, Any]:
-        """Latest meter reading.
+    async def async_meter_reading(self) -> list[dict[str, Any]]:
+        """Meter reading history (newest first).
 
         The live gateway returns ``rtnData`` as a list of CSV strings::
 
             ["抄表日期,表底数,用气量,气费,抄表方式",
              "2026年12月15日,156,13方,42.64元,远程抄表", ...]
 
-        i.e. a header row followed by one row per meter reading, newest
-        first.  A plain dict or a list of dicts is also accepted so the
-        normaliser stays tolerant of API drift.
+        i.e. a header row followed by one row per monthly reading, newest
+        first.  The list can cover multiple years of history, which is what makes the year-to-date usage
+        calculation possible.  A plain dict or a list of dicts is also
+        accepted so the normaliser stays tolerant of API drift.
         """
         data = await self.call_data(
             METHOD_METER_READING, {"task_source": TASK_SOURCE}
         )
         if isinstance(data, list):
-            rows = rows_from_table(data)
-            return rows[0] if rows else {}
+            return rows_from_table(data)
         if isinstance(data, dict):
             for key in ("listData", "list", "records", "rows"):
                 value = data.get(key)
                 if isinstance(value, list):
-                    rows = rows_from_table(value)
-                    return rows[0] if rows else data
-            return data
-        return {}
+                    return rows_from_table(value)
+            return [data]
+        return []
 
     async def async_meter_trend(self) -> list[dict[str, Any]]:
-        """Year-to-date meter trend (``meterTrend``).
+        """Recent meter trend (``meterTrend``), reserved / not used.
 
-        ``rtnData`` is a CSV table limited to the *current* year, newest first::
+        ``rtnData`` is a CSV table (newest first)::
 
             ["抄表日期,燃气量,燃气费",
              "20261215,13,42.64", ...]
 
-        Returns the parsed rows; a plain dict / list of dicts is accepted too.
+        On the live gateway this only returns the most recent months, not
+        the whole year, so year usage is computed from the
+        ``meterReading`` history instead.  Kept as a reserved helper.
         """
         data = await self.call_data(
             METHOD_METER_TREND, {"task_source": TASK_SOURCE}
@@ -551,6 +552,82 @@ def year_of_date(value: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def year_usage_from_readings(
+    rows: list[dict[str, Any]], year: int | None = None
+) -> float | None:
+    """Compute year-to-date gas usage from the meterReading history.
+
+    Primary method (the user's own suggestion): latest meter reading
+    (``表底数``) of ``year`` minus the last reading before ``year`` (usually
+    December of the previous year).  This is a cumulative meter totalizer, so
+    it is immune to duplicate rows for the same date and to a missing month.
+
+    Fallback: sum the ``用气量`` column of the rows in ``year``.  Used when
+    there is no baseline reading (new account) or when the reading totalizer
+    went backwards (meter replaced/reset).
+
+    Returns ``None`` when ``rows`` has no data for ``year``.
+    """
+    year = date.today().year if year is None else year
+    parsed: list[tuple[str, int, float | None, float | None]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_date = row.get("抄表日期") or row.get("日期") or row.get("lastReadingTime")
+        row_year = year_of_date(raw_date)
+        if row_year is None:
+            continue
+        normalised = format_reading_date(str(raw_date))
+        reading_raw = row.get("表底数")
+        if reading_raw is None:
+            reading_raw = row.get("lastReading")
+        reading = parse_number(reading_raw)
+        usage = None
+        for name in ("用气量", "燃气量", "气量"):
+            if row.get(name) is not None:
+                usage = parse_number(row.get(name))
+                break
+        parsed.append((normalised, row_year, reading, usage))
+
+    current = [item for item in parsed if item[1] == year]
+    if not current:
+        return None
+    previous = [item for item in parsed if item[1] < year]
+    previous_readings = [item for item in previous if item[2] is not None]
+    current_readings = [item[2] for item in current if item[2] is not None]
+    if previous_readings and current_readings:
+        baseline = max(previous_readings, key=lambda item: item[0])[2]
+        # all current readings must be >= baseline; otherwise the meter was
+        # replaced or reset and the difference is not meaningful
+        if min(current_readings) >= baseline:
+            latest = max(
+                current,
+                key=lambda item: (
+                    item[0],
+                    item[2] if item[2] is not None else float("-inf"),
+                ),
+            )[2]
+            if latest is not None:
+                return latest - baseline
+
+    usage_total = 0.0
+    seen = False
+    for item in current:
+        if item[3] is not None:
+            usage_total += item[3]
+            seen = True
+    return usage_total if seen else None
+
+
+def _meter_rows(meter: Any) -> list[dict[str, Any]]:
+    """Normalise a single meter dict or a list of rows to a list of dicts."""
+    if isinstance(meter, list):
+        return [row for row in meter if isinstance(row, dict)]
+    if isinstance(meter, dict):
+        return [meter]
+    return []
+
+
 def pick_card(cards: list[dict[str, Any]], card_id: str | None) -> dict[str, Any] | None:
     """Pick the configured card, else the first/default one."""
     if not cards:
@@ -588,21 +665,22 @@ def _detail_lookup(details: dict[str, str], *names: str) -> str:
 def summary_from_payloads(
     card: dict[str, Any] | None,
     user_info: dict[str, Any] | None = None,
-    meter: dict[str, Any] | None = None,
-    trend: list[dict[str, Any]] | None = None,
+    meter: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Flatten the nested payloads into the values the entities read.
 
     The live ``getUserInfo`` (``if_details="T"``) returns
     ``rtnData.cardInfo`` as a list of ``"键,值"`` strings; a plain dict is
     still accepted for forward/backward compatibility.  ``meter`` is the
-    first row of the meterReading CSV table (see :meth:`YtGasApiClient.
-    async_meter_reading`).
+    meterReading history (list of rows, newest first) returned by
+    :meth:`YtGasApiClient.async_meter_reading`; a single row dict is still
+    accepted.  The latest row feeds the "latest reading" entities and the
+    whole history feeds ``year_usage``.
     """
     card = card or {}
     user_info = user_info or {}
-    meter = meter or {}
-    trend = trend or []
+    meter_rows = _meter_rows(meter)
+    meter_latest = meter_rows[0] if meter_rows else {}
 
     details_raw = user_info.get("cardInfo")
     if isinstance(details_raw, list):
@@ -622,8 +700,8 @@ def summary_from_payloads(
         ("metadata", card, ("statusInfo",)),
         ("phone", user_info, ("phone",)),
         ("gas_price", card, ("price",)),
-        ("last_reading", meter, ("lastReading",)),
-        ("last_reading_period", meter, ("readingTime", "lastReadingTime")),
+        ("last_reading", meter_latest, ("lastReading",)),
+        ("last_reading_period", meter_latest, ("readingTime", "lastReadingTime")),
     ):
         for key in keys:
             value = source.get(key)
@@ -656,29 +734,8 @@ def summary_from_payloads(
         if value:
             out[target] = value
 
-    # --- meterTrend (current year only) -> year_usage -------------------- #
-    current_year = date.today().year
-    usage = 0.0
-    seen_usage = False
-    for row in trend:
-        if not isinstance(row, dict):
-            continue
-        row_year = year_of_date(row.get("抄表日期"))
-        if row_year is None:
-            row_year = year_of_date(row.get("日期") or row.get("lastReadingTime"))
-        if row_year != current_year:
-            continue
-        for name in ("燃气量", "用气量", "气量"):
-            value = parse_number(row.get(name))
-            if value is not None:
-                usage += value
-                seen_usage = True
-                break
-    if seen_usage:
-        out["year_usage"] = usage
-
     # --- meterReading CSV first row --------------------------------------- #
-    if isinstance(meter, dict):
+    if meter_latest:
         for target, names in (
             ("last_reading", ("表底数",)),
             ("last_reading_period", ("抄表日期",)),
@@ -688,9 +745,14 @@ def summary_from_payloads(
         ):
             if out.get(target) not in (None, ""):
                 continue
-            value = _detail_lookup(meter, *names)
+            value = _detail_lookup(meter_latest, *names)
             if value:
                 out[target] = value
+
+    # --- meterReading history -> year_usage ------------------------------- #
+    year_usage = year_usage_from_readings(meter_rows)
+    if year_usage is not None:
+        out["year_usage"] = year_usage
 
     for key in (
         "balance",

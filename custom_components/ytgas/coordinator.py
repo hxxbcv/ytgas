@@ -68,17 +68,9 @@ class YtGasCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             card = pick_card(cards, self.card_id)
             user_info = await self.api.async_user_info()
             meter = await self.api.async_meter_reading()
-            trend: list[dict[str, Any]] = []
-            try:
-                trend = await self.api.async_meter_trend()
-            except YtGasAuthError:
-                raise
-            except (YtGasApiError, YtGasError) as err:
-                # 用气趋势只用于「本年度用气量」；失败时保留其余实体可用
-                _LOGGER.debug("ytgas: meterTrend 获取失败: %s", type(err).__name__)
             self.failures = 0
             self._reset_backoff()
-            return summary_from_payloads(card, user_info, meter, trend)
+            return summary_from_payloads(card, user_info, meter)
         except YtGasAuthError:
             raise ConfigEntryAuthFailed("登录已失效，请重新通过短信验证码登录") from None
         except YtGasApiError as err:

@@ -132,12 +132,19 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 ```
 
 `api.rows_from_table` 把表头与数据行配对成 dict 列表，`async_meter_reading`
-返回最近一行。
+返回**全部历史行**（新→旧，实测返回网关保存的全部历史行，按年分页由前端完成，
+接口一次返回全部；前端账单页 `getMeterRecord` 也是取全量后按年份筛选）。
+
+「本年度用气量」由 `api.year_usage_from_readings` 基于该历史计算：
+
+1. 首选：当年最新一条的「表底数」减去上一年最后一条的「表底数」（例如 2026 年
+   `212 - 116 = 96 m³`）。表底数是累计读数，天然不受同一天重复行、缺月份影响；
+   若当年任一条读数小于基线（换表/归零），则退回第 2 步；
+2. 兜底：把当年各行「用气量」相加。
 
 ### 3.4 `meterTrend`
 
-`rtnData` 同样是 CSV 字符串数组，但只含**当年**抄表记录（新→旧），列名与
-`meterReading` 不同：
+`rtnData` 同样是 CSV 字符串数组（新→旧），列名与 `meterReading` 不同：
 
 ```
 抄表日期,燃气量,燃气费
@@ -146,9 +153,9 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 ...
 ```
 
-`api.summary_from_payloads(..., trend=[...])` 会先按 `rows_from_table` 解析，再把
-`燃气量`/`用气量` 列在当年（`抄表日期` 年份等于 `datetime.date.today().year`，
-支持 `20261215` 与 `2026年12月15日` 两种写法）的数值相加，写入 `year_usage`；
+实测该接口只返回最近若干个月，**不是完整年度**，因此
+不再用于 `year_usage`，保留为未接入的预留方法（`async_meter_trend`）。
+`year_usage` 改由 3.3 的 `meterReading` 全历史按表底数差值计算；
 `gas_price` 若缺失则用 `当前气价` 文本里的首个价格兜底。
 
 ## 4. 前端常量（非用户凭据）
@@ -165,7 +172,8 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 - `getUserInfo`（`if_details="T"`）、`getUserCardList`（`query_type`）、`meterReading`
   的真实返回形状与字段名；
 - 响应解密链路（SM2 私钥 + base64 + JSON）。
-- `meterTrend`（`task_source=h5`）：只返回当年抄表记录，`抄表日期,燃气量,燃气费`。
+- `meterReading` 全历史可用；`meterTrend` 只返回最近若干个月，
+  不够一个年度，仅作预留。
 
 待确认：
 

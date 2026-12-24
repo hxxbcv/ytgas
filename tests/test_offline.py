@@ -253,30 +253,57 @@ class TestApi(unittest.TestCase):
         self.assertNotIn("status", summary)
         self.assertNotIn("meter_no", summary)
 
-    def test_summary_year_usage_sums_only_current_year_rows(self):
+    def test_summary_year_usage_uses_reading_difference(self):
         this_year = date.today().year
         last_year = this_year - 1
-        trend = api.rows_from_table(
+        # Missing months and a duplicated October row on purpose: the
+        # cumulative meter totalizer difference (296 - 200) is authoritative.
+        rows = api.rows_from_table(
             [
-                "抄表日期,燃气量,燃气费",
-                f"{this_year}1215,13,42.64",
-                f"{this_year}1115,9,29.52",
-                f"{this_year}1115,9,29.52",
-                f"{last_year}1215,11,36.08",
+                "抄表日期,表底数,用气量,气费,抄表方式",
+                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
+                f"{this_year}年11月16日,284,9方,29.52元,远程抄表",
+                f"{this_year}年10月16日,276,5方,16.4元,远程抄表",
+                f"{this_year}年10月16日,276,5方,16.4元,远程抄表",
+                f"{last_year}年12月16日,200,11方,36.08元,远程抄表",
             ]
         )
-        summary = api.summary_from_payloads({}, {}, {}, trend)
-        self.assertEqual(summary["year_usage"], 31.0)
+        summary = api.summary_from_payloads({}, {}, rows)
+        self.assertEqual(summary["year_usage"], 96.0)
 
     def test_summary_year_usage_absent_when_no_current_year_rows(self):
-        trend = api.rows_from_table(["抄表日期,燃气量,燃气费", "19990115,1,3.28"])
-        summary = api.summary_from_payloads({}, {}, {}, trend)
+        rows = api.rows_from_table(
+            ["抄表日期,表底数,用气量,气费,抄表方式", "1999年12月15日,1,1方,3.28元,远程抄表"]
+        )
+        summary = api.summary_from_payloads({}, {}, rows)
         self.assertNotIn("year_usage", summary)
 
-    def test_summary_year_usage_accepts_chinese_date_and_usage_header(self):
+    def test_year_usage_falls_back_to_usage_sum_without_baseline(self):
         this_year = date.today().year
-        trend = [{"抄表日期": f"{this_year}年12月16日", "用气量": "13方"}]
-        summary = api.summary_from_payloads({}, {}, {}, trend)
+        rows = api.rows_from_table(
+            [
+                "抄表日期,表底数,用气量,气费,抄表方式",
+                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
+                f"{this_year}年11月16日,284,9方,29.52元,远程抄表",
+            ]
+        )
+        summary = api.summary_from_payloads({}, {}, rows)
+        self.assertEqual(summary["year_usage"], 22.0)
+
+    def test_year_usage_falls_back_when_meter_was_reset(self):
+        this_year = date.today().year
+        last_year = this_year - 1
+        rows = [
+            {"抄表日期": f"{this_year}年12月16日", "表底数": "15", "用气量": "8方"},
+            {"抄表日期": f"{this_year}年11月16日", "表底数": "10", "用气量": "13方"},
+            {"抄表日期": f"{last_year}年12月16日", "表底数": "500", "用气量": "9方"},
+        ]
+        self.assertEqual(api.year_usage_from_readings(rows, this_year), 21.0)
+
+    def test_year_usage_accepts_chinese_date_and_single_row_dict(self):
+        this_year = date.today().year
+        row = {"抄表日期": f"{this_year}年12月16日", "表底数": "156", "用气量": "13方"}
+        summary = api.summary_from_payloads({}, {}, row)
         self.assertEqual(summary["year_usage"], 13.0)
 
     def test_apply_login_tokens_keeps_numeric_plat_uid(self):
@@ -398,7 +425,7 @@ class TestCall(unittest.TestCase):
              "content": {"rtnFlag": "9999", "rtnData": {"listData": [{"lastReading": "9"}]}}}
         )
         client = api.YtGasApi(session)
-        self.assertEqual(asyncio.run(client.async_meter_reading()), {"lastReading": "9"})
+        self.assertEqual(asyncio.run(client.async_meter_reading()), [{"lastReading": "9"}])
 
     def test_meter_reading_accepts_plain_dict(self):
         session = _FakeSession(
@@ -406,7 +433,7 @@ class TestCall(unittest.TestCase):
              "content": {"rtnFlag": "9999", "rtnData": {"lastReading": "10"}}}
         )
         client = api.YtGasApi(session)
-        self.assertEqual(asyncio.run(client.async_meter_reading()), {"lastReading": "10"})
+        self.assertEqual(asyncio.run(client.async_meter_reading()), [{"lastReading": "10"}])
 
     def test_user_info_requests_details(self):
         session = _FakeSession(
@@ -441,7 +468,9 @@ class TestCall(unittest.TestCase):
              ]}}
         )
         client = api.YtGasApi(session)
-        row = asyncio.run(client.async_meter_reading())
+        rows = asyncio.run(client.async_meter_reading())
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
         self.assertEqual(row["表底数"], "156")
         self.assertEqual(row["抄表日期"], "2026年12月15日")
 
@@ -711,9 +740,6 @@ class TestCoordinator(unittest.TestCase):
 
             async def async_meter_reading(self):
                 return {"lastReading": "7"}
-
-            async def async_meter_trend(self):
-                return []
 
         coord = coordinator_mod.YtGasCoordinator(_FakeHass(), entry, _StubApi())
         return coord, calls
