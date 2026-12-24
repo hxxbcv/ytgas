@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "烟台新奥燃气",
+        "description": "输入在烟台新奥燃气微营业厅登记的手机号，点击提交后系统会发送短信验证码。"
+      },
+      "sms": {
+        "title": "输入短信验证码",
+        "description": "验证码已发送至 {mobile}，请输入收到的短信验证码完成登录。"
+      },
+      "reauth_confirm": {
+        "title": "重新验证手机号",
+        "description": "登录状态已失效，需要重新验证手机号 {mobile}。点击提交后系统会发送新的短信验证码。"
+      }
+    },
+    "error": {
+      "auth": "登录失败，请稍后重试",
+      "sms_failed": "短信验证码发送失败，请确认手机号后重试",
+      "invalid_code": "验证码错误或已过期",
+      "cannot_connect": "无法连接云端服务，请检查网络",
+      "invalid_mobile": "手机号格式不正确，请输入 11 位中国大陆手机号"
+    },
+    "abort": {
+      "already_configured": "该手机号已配置",
+      "reauth_successful": "重新认证成功",
+      "reauth_failed": "重新认证失败：找不到原来的配置条目，请删除后重新添加集成"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "轮询设置",
+        "data": {
+          "update_interval": "刷新间隔（秒）",
+          "card_id": "要查询的燃气户号 ID（留空使用默认卡）"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "is_owe": {
+        "state": {
+          "on": "有欠费",
+          "off": "无欠费"
+        }
+      }
+    },
+    "sensor": {
+      "balance": {
+        "name": "燃气余额"
+      },
+      "owe": {
+        "name": "欠费金额"
+      },
+      "last_reading": {
+        "name": "最新抄表读数"
+      },
+      "gas_price": {
+        "name": "燃气单价"
+      },
+      "status": {
+        "name": "用气状态"
+      },
+      "card_no": {
+        "name": "燃气户号"
+      },
+      "user_name": {
+        "name": "户主姓名"
+      },
+      "address": {
+        "name": "用气地址"
+      },
+      "meter_no": {
+        "name": "表号"
+      },
+      "last_reading_period": {
+        "name": "最近抄表时间"
+      }
+    }
+  }
+}

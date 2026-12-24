@@ -1,0 +1,2 @@
+class DeviceInfo(dict):
+    pass

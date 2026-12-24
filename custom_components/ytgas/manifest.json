@@ -1,0 +1,14 @@
+{
+  "domain": "ytgas",
+  "name": "烟台新奥燃气",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/hxxbcv/ytgas",
+  "iot_class": "cloud_polling",
+  "loggers": [
+    "custom_components.ytgas"
+  ],
+  "requirements": [],
+  "version": "0.1.0",
+  "issue_tracker": "https://github.com/hxxbcv/ytgas/issues"
+}

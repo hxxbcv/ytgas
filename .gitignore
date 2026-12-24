@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# 本地抓包与凭据（绝不入库）
+capture*.txt
+logcat*.txt
+*.token
+*_token.txt
+reqhdr.txt
+req_samples.json
+resp_samples.json
+work/
+*.bin
+*.pem
+*.key
+*.p12
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store

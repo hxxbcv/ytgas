@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yantai Xinao Gas",
+        "description": "Enter the mobile number registered with the Yantai Xinao Gas H5 service. A login code is sent when you submit."
+      },
+      "sms": {
+        "title": "Enter the SMS code",
+        "description": "A verification code was sent to {mobile}. Enter the code to complete sign-in."
+      },
+      "reauth_confirm": {
+        "title": "Re-verify your mobile number",
+        "description": "Your session has expired. Confirm to send a new SMS code to {mobile}."
+      }
+    },
+    "error": {
+      "auth": "Sign-in failed, please try again later",
+      "sms_failed": "Could not send the SMS code; check the mobile number and try again",
+      "invalid_code": "Wrong or expired verification code",
+      "cannot_connect": "Unable to reach the cloud service; check the network",
+      "invalid_mobile": "Invalid mobile number; enter an 11-digit mainland China number"
+    },
+    "abort": {
+      "already_configured": "This mobile number is already configured",
+      "reauth_successful": "Re-authentication successful",
+      "reauth_failed": "Re-authentication failed: the original configuration entry could not be found. Remove and re-add the integration."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Polling settings",
+        "data": {
+          "update_interval": "Refresh interval (seconds)",
+          "card_id": "Gas card ID to query (leave empty for the default card)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "is_owe": {
+        "state": {
+          "on": "In arrears",
+          "off": "No arrears"
+        }
+      }
+    },
+    "sensor": {
+      "balance": {
+        "name": "Gas balance"
+      },
+      "owe": {
+        "name": "Arrears"
+      },
+      "last_reading": {
+        "name": "Latest meter reading"
+      },
+      "gas_price": {
+        "name": "Gas unit price"
+      },
+      "status": {
+        "name": "Service status"
+      },
+      "card_no": {
+        "name": "Gas account number"
+      },
+      "user_name": {
+        "name": "Account holder"
+      },
+      "address": {
+        "name": "Service address"
+      },
+      "meter_no": {
+        "name": "Meter number"
+      },
+      "last_reading_period": {
+        "name": "Last meter reading time"
+      }
+    }
+  }
+}
