@@ -77,6 +77,24 @@
       },
       "last_reading_period": {
         "name": "最近抄表时间"
+      },
+      "last_usage": {
+        "name": "本期用气量"
+      },
+      "last_fee": {
+        "name": "本期气费"
+      },
+      "average_usage": {
+        "name": "月均气量"
+      },
+      "branch": {
+        "name": "所属营业厅"
+      },
+      "reading_mode": {
+        "name": "抄表方式"
+      },
+      "lighter_date": {
+        "name": "点火日期"
       }
     }
   }

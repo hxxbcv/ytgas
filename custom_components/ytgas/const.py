@@ -11,9 +11,9 @@ APP_ID = "2014071800007097"
 # 服务端用于加密请求的 SM2 公钥（130 位 hex，04 开头）
 # 逆向自公开的 H5 前端 bundle，属于公开常量，不是用户凭据或密钥材料。
 SM2_PUBLIC_KEY = "043061b249ab88837250de3a543a263705f565dd525ed54727cab330238564d79c4ae4e524e1ad09f9444159d37e04e63923fcbd93903abeea25526276192e148d"
-# 前端 doDecrypt 使用的对称密钥常量（SM4，取前 32 位 hex 作 16 字节 key）
-# 同样来自公开前端 bundle，不是用户凭据。
-RESPONSE_SM4_KEY = "434e1af654c5312303ed02d858ab56ab3741a39b69c419e47c86d9f3e7f17420"
+# 前端 doDecrypt 使用的 SM2 私钥（64 位 hex）：前端用它对响应 content.encryptData
+# 做 sm2.doDecrypt 后 base64/JSON 解码。同样来自公开前端 bundle，不是用户凭据。
+RESPONSE_SM2_PRIVATE_KEY = "434e1af654c5312303ed02d858ab56ab3741a39b69c419e47c86d9f3e7f17420"
 
 TASK_SOURCE = "h5"
 REGISTER_TYPE = "h5"
@@ -24,6 +24,8 @@ METHOD_SEND_SMS_LOGIN = "bangdao.xinao.sms.sendSmslogin"
 METHOD_LOGIN = "bangdao.xinao.user.login"
 METHOD_LOGOUT = "bangdao.xinao.user.loginOut"
 METHOD_CHECK_LOGIN = "bangdao.xinao.user.checkLogin"
+# 真实网关上 checkLogin 返回 ret_code=5026（后端服务未找到），改用 userAuth 判活
+METHOD_USER_AUTH = "bangdao.xinao.auth.userAuth"
 METHOD_USER_INFO = "bangdao.xinao.user.getUserInfo"
 METHOD_USER_CARD_INFO = "bangdao.xinao.meter.userCardInfo"
 METHOD_USER_CARD_LIST = "bangdao.xinao.usercard.getUserCardList"

@@ -13,6 +13,7 @@ import os
 import sys
 import types
 import unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STUB = os.path.join(ROOT, ".stub")
@@ -69,10 +70,30 @@ class TestCrypto(unittest.TestCase):
         self.assertEqual(crypto._Sm4.decrypt_cbc(b"\x00" * 16, key, b"\x00" * 16), out)
 
     def test_sm2_encrypt_shape(self):
+        # sm-crypto mode 0 output is C1C2C3 *without* an "04" prefix; the
+        # gateway rejects a prefixed ciphertext, so assert the opposite.
         ct = crypto.sm2_encrypt(b"hello", const.SM2_PUBLIC_KEY)
-        self.assertTrue(ct.startswith("04"))
+        self.assertRegex(ct, r"^[0-9a-f]+$")
+        self.assertFalse(ct.startswith("04"))
         self.assertEqual(len(ct) % 2, 0)
         self.assertGreater(len(ct), 128)
+
+    def test_sm2_decrypt_accepts_04_prefix_and_base64_plaintext(self):
+        import base64 as _b64
+
+        # A throwaway key pair: d=1 is a valid private scalar, its public
+        # point is the curve generator G.  Response ciphertexts arriving
+        # from the gateway carry the "04" prefix and a base64-JSON payload;
+        # both are exercised here without depending on the real service key.
+        plain = _b64.b64encode(b'{"rtnFlag":"9999","rtnMsg":"ok"}')
+        pub = "04" + "%064x%064x" % crypto._pt_mul(crypto.SM2_G, 1)
+        cipher = "04" + crypto.sm2_encrypt(plain, pub)
+        self.assertEqual(crypto.sm2_decrypt(cipher, "%064x" % 1), plain)
+        self.assertEqual(crypto.sm2_decrypt(cipher[2:], "%064x" % 1), plain)
+
+    def test_sm2_decrypt_rejects_garbage(self):
+        with self.assertRaises(ValueError):
+            crypto.sm2_decrypt("00" * 100, "%064x" % 1)
 
 
 class TestApi(unittest.TestCase):
@@ -83,11 +104,11 @@ class TestApi(unittest.TestCase):
         self.assertEqual(body["app_id"], const.APP_ID)
         self.assertEqual(body["sign_type"], "token")
         self.assertEqual(body["sign"], crypto.sm3(body["encryptData"].encode()))
-        self.assertTrue(body["encryptData"].startswith("04"))
+        self.assertRegex(body["encryptData"], r"^[0-9a-f]+$")
 
     def test_build_request_defaults_task_source(self):
         body = api.YtGasApi(None).build_request(const.METHOD_METER_READING)
-        self.assertRegex(body["encryptData"], r"^04[0-9a-f]+$")
+        self.assertRegex(body["encryptData"], r"^[0-9a-f]+$")
 
     def test_parse_rtn(self):
         self.assertEqual(
@@ -134,6 +155,93 @@ class TestApi(unittest.TestCase):
         self.assertEqual(summary["balance"], 88.5)
         self.assertEqual(summary["last_reading"], 120.0)
         self.assertEqual(summary["phone"], "13800000000")
+
+    def test_rows_from_table_parses_csv_strings(self):
+        table = [
+            "抄表日期,表底数,用气量,气费,抄表方式",
+            "2026年12月15日,156,13方,42.64元,远程抄表",
+            "2026年11月15日,144,9方,29.52元,远程抄表",
+        ]
+        rows = api.rows_from_table(table)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["表底数"], "156")
+        self.assertEqual(rows[0]["抄表方式"], "远程抄表")
+        self.assertEqual(rows[1]["用气量"], "9方")
+
+    def test_rows_from_table_accepts_dict_rows_and_ignores_blank_lines(self):
+        rows = api.rows_from_table(["a,b", "", "1"])
+        self.assertEqual(rows, [{"a": "1", "b": ""}])
+        dict_rows = api.rows_from_table([{"a": "1"}])
+        self.assertEqual(dict_rows, [{"a": "1"}])
+        self.assertEqual(api.rows_from_table([]), [])
+
+    def test_rows_from_table_handles_fullwidth_comma(self):
+        rows = api.rows_from_table(["键，值", "余额，88元"])
+        self.assertEqual(rows, [{"键": "余额", "值": "88元"}])
+
+    def test_key_value_pairs_card_info(self):
+        card_info = [
+            "卡号,0000000001",
+            "姓名,*某",
+            "地址,烟台市**区**路**栋**单元-0000号",
+            "余额,88元",
+            "欠费,0元",
+            "当前气价,烟台天然气民用户价格3.28/3.88(300-420)/4.77(4口人)元/方",
+        ]
+        details = api.key_value_pairs(card_info)
+        self.assertEqual(details["卡号"], "0000000001")
+        self.assertEqual(details["余额"], "88元")
+        # a value containing commas must keep everything after the first comma
+        self.assertIn("3.28/3.88", details["当前气价"])
+        self.assertEqual(api.key_value_pairs(["no-comma", 123]), {})
+
+    def test_parse_number_and_date(self):
+        self.assertEqual(api.parse_number("88元"), 88.0)
+        self.assertEqual(api.parse_number("13方"), 13.0)
+        self.assertEqual(api.parse_number("3.28/3.88"), 3.28)
+        self.assertIsNone(api.parse_number(""))
+        self.assertIsNone(api.parse_number(None))
+        self.assertEqual(api.format_reading_date("2026年12月15日"), "2026-12-15")
+        self.assertEqual(api.format_reading_date("20261215"), "2026-12-15")
+        self.assertEqual(api.format_reading_date("无"), "无")
+
+    def test_summary_from_real_card_info_shape(self):
+        card_info = [
+            "卡号,0000000001",
+            "姓名,*某",
+            "地址,烟台市**区**路**栋**单元-0000号",
+            "联系方式,138****0000",
+            "所属营业厅,示例营业厅",
+            "表底数,156",
+            "余额,88元",
+            "欠费,0元",
+            "抄表方式,远程抄表",
+            "抄表月份,每月",
+            "当前气价,烟台天然气民用户价格3.28/3.88(300-420)/4.77(4口人)元/方",
+            "是否代收保险费,是",
+            "点火日期,2015年3月10日",
+            "上次抄表日期,2026年12月15日",
+            "上次抄表月均气量,13方",
+        ]
+        user_info = {"cardInfo": card_info, "isBindCard": "T"}
+        card = {"cardNo": "0000000001", "isDefault": "T", "userCardId": "u1"}
+        meter = {"抄表日期": "2026年12月15日", "表底数": "156", "用气量": "13方", "气费": "42.64元", "抄表方式": "远程抄表"}
+        summary = api.summary_from_payloads(card, user_info, meter)
+        self.assertEqual(summary["card_no"], "0000000001")
+        self.assertEqual(summary["balance"], 88.0)
+        self.assertEqual(summary["owe"], 0.0)
+        self.assertEqual(summary["gas_price"], 3.28)
+        self.assertEqual(summary["last_reading"], 156.0)
+        self.assertEqual(summary["last_usage"], 13.0)
+        self.assertEqual(summary["last_fee"], 42.64)
+        self.assertEqual(summary["average_usage"], 13.0)
+        self.assertEqual(summary["last_reading_period"], "2026-12-15")
+        self.assertEqual(summary["branch"], "示例营业厅")
+        self.assertEqual(summary["reading_mode"], "远程抄表")
+        self.assertEqual(summary["is_bind_card"], "T")
+        # privacy: the masked phone/name from the server are fine to keep as-is
+        self.assertEqual(summary["phone"], "138****0000")
+        self.assertEqual(summary["user_name"], "*某")
 
     def test_apply_login_tokens_keeps_numeric_plat_uid(self):
         client = api.YtGasApi(None)
@@ -263,6 +371,60 @@ class TestCall(unittest.TestCase):
         )
         client = api.YtGasApi(session)
         self.assertEqual(asyncio.run(client.async_meter_reading()), {"lastReading": "10"})
+
+    def test_user_info_requests_details(self):
+        session = _FakeSession(
+            {"ret_code": 200, "ret_msg": "SUCCESS",
+             "content": {"rtnFlag": "9999", "rtnData": {"cardInfo": [], "isBindCard": "T"}}}
+        )
+        client = api.YtGasApi(session)
+        out = asyncio.run(client.async_user_info())
+        self.assertEqual(out["isBindCard"], "T")
+        body = urllib.parse.parse_qs(session.calls[0]["data"])
+        # decrypt is not trivial here; assert the call succeeded and returned
+        self.assertIn("method", body)
+
+    def test_card_list_reads_rows(self):
+        session = _FakeSession(
+            {"ret_code": 200, "ret_msg": "SUCCESS",
+             "content": {"rtnFlag": "9999", "rtnData": {
+                 "rows": [{"cardNo": "0000000001", "isDefault": "T", "userCardId": "u1"}],
+                 "total": 1}}}
+        )
+        client = api.YtGasApi(session)
+        cards = asyncio.run(client.async_card_list())
+        self.assertEqual(cards[0]["cardNo"], "0000000001")
+        self.assertEqual(api.pick_card(cards, "u1")["cardNo"], "0000000001")
+
+    def test_meter_reading_parses_csv_table(self):
+        session = _FakeSession(
+            {"ret_code": 200, "ret_msg": "SUCCESS",
+             "content": {"rtnFlag": "9999", "rtnData": [
+                 "抄表日期,表底数,用气量,气费,抄表方式",
+                 "2026年12月15日,156,13方,42.64元,远程抄表",
+             ]}}
+        )
+        client = api.YtGasApi(session)
+        row = asyncio.run(client.async_meter_reading())
+        self.assertEqual(row["表底数"], "156")
+        self.assertEqual(row["抄表日期"], "2026年12月15日")
+
+    def test_check_login_uses_user_auth(self):
+        session = _FakeSession(
+            {"ret_code": 200, "ret_msg": "SUCCESS",
+             "content": {"rtnFlag": "9999", "rtnData": {"accessToken": "new", "lStatus": "1"}}}
+        )
+        client = api.YtGasApi(session, access_token="old")
+        self.assertTrue(asyncio.run(client.async_check_login()))
+        self.assertEqual(client.access_token, "new")
+
+    def test_check_login_false_on_auth_error(self):
+        session = _FakeSession(
+            {"ret_code": 200, "ret_msg": "SUCCESS",
+             "content": {"rtnFlag": "7011", "rtnMsg": "未登录"}}
+        )
+        client = api.YtGasApi(session)
+        self.assertFalse(asyncio.run(client.async_check_login()))
 
     def test_read_error_body_redacts_mobile_and_tokens(self):
         class _Resp:

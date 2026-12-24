@@ -114,7 +114,12 @@ def sm3(data: bytes) -> str:
 
 
 def sm2_encrypt(plaintext: bytes, public_key_hex: str) -> str:
-    """Encrypt with SM2 (C1C2C3), return lowercase hex starting with ``04``."""
+    """Encrypt with SM2 (C1C2C3), matching sm-crypto's ``doEncrypt(mode=0)``.
+
+    The output is lowercase hex **without** the ``04`` point prefix: the
+    gateway rejects a prefixed value with ``rtnFlag 500`` (the server decrypts
+    the raw ``C1 || C2 || C3`` layout).
+    """
     import secrets
 
     pub = _decode_point(public_key_hex)
@@ -126,19 +131,51 @@ def sm2_encrypt(plaintext: bytes, public_key_hex: str) -> str:
         y2 = s[1].to_bytes(32, "big")
         x2y2 = x2 + y2
         t = b""
-        ct = 0
+        ct = 1
         while len(t) < len(plaintext):
             t += bytes.fromhex(sm3(x2y2 + ct.to_bytes(4, "big")))
             ct += 1
         c2 = bytes(a ^ b for a, b in zip(plaintext, t))
         c3 = bytes.fromhex(sm3(x2 + plaintext + y2))
         return (
-            "04"
-            + c1[0].to_bytes(32, "big").hex()
+            c1[0].to_bytes(32, "big").hex()
             + c1[1].to_bytes(32, "big").hex()
             + c2.hex()
             + c3.hex()
         )
+
+
+def sm2_decrypt(cipher_hex: str, private_key_hex: str) -> bytes:
+    """Decrypt SM2 ciphertext produced by sm-crypto / the gateway.
+
+    Layout is ``04`` + C1(64) + C3(32) + C2(n); the legacy C1C2C3 layout is
+    accepted as a fallback.
+    """
+    raw = bytes.fromhex((cipher_hex or "").strip())
+    if raw[:1] == b"\x04":
+        raw = raw[1:]
+    if len(raw) < 96:
+        raise ValueError("invalid SM2 ciphertext")
+    c1 = _decode_point("04" + raw[:64].hex())
+    d = int(private_key_hex, 16)
+    point = _pt_mul(c1, d)
+    if point is _INF:
+        raise ValueError("invalid SM2 point")
+    x2 = point[0].to_bytes(32, "big")
+    y2 = point[1].to_bytes(32, "big")
+    x2y2 = x2 + y2
+    body = raw[64:]
+    layouts = ((body[32:], body[:32]), (body[:-32], body[-32:]))
+    for c2, c3 in layouts:
+        t = b""
+        ct = 1
+        while len(t) < len(c2):
+            t += bytes.fromhex(sm3(x2y2 + ct.to_bytes(4, "big")))
+            ct += 1
+        plain = bytes(a ^ b for a, b in zip(c2, t))
+        if bytes.fromhex(sm3(x2 + plain + y2)) == c3:
+            return plain
+    raise ValueError("SM2 digest mismatch")
 
 
 class _Sm4:

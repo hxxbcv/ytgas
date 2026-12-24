@@ -1,9 +1,9 @@
 # 烟台新奥燃气 微营业厅 H5 协议记录
 
-本文件记录从 `https://api.ytgas.com/h5/pages/index/index` 的 H5 前端 bundle 中逆向得到的
-网关协议，供后续维护参考。**登录链路（短信验证码）尚未在线完成验证**：发包结构正确、
-网关返回 `ret_code=200 SUCCESS`，但测试手机号未收到短信，因此无法端到端确认响应解密
-与登录取据。请以实际抓包结果为准修正。
+本文件记录从 `https://api.ytgas.com/h5/pages/index/index` 的 H5 前端 bundle 中逆向
+得到的网关协议。**短信登录链路已在真机在线验证通过**（2026-12）：手机号收到短信
+验证码 → `login` 返回 `rtnFlag=9999` 与 `accessToken` → 带 `accessToken` 调用
+`getUserInfo` / `getUserCardList` / `meterReading` 均返回真实数据。
 
 ## 1. 网关
 
@@ -17,16 +17,23 @@
 | `app_id` | `2014071800007097`（H5 环境；微信环境另有 `wx557c72e1650a5568`） |
 | `method` | 见下表 |
 | `sign_type` | `token` |
-| `encryptData` | SM2 加密后的 JSON 十六进制（`04` + C1 + C2 + C3） |
+| `encryptData` | SM2 加密后的 JSON 十六进制（C1 + C2 + C3，**无 `04` 前缀**） |
 | `sign` | `SM3(encryptData)` 的小写 hex |
 
-加密前的明文 JSON：
+加密前的明文 JSON（**`app_id` 在外层**，`biz_content` 内固定带两个 token 字段，
+未登录时为空串）：
 
 ```json
-{"biz_content": {"task_source": "h5", "...": "method-specific", "app_id": "2014071800007097"}}
+{"biz_content": {"task_source": "h5", "auth_token": "", "access_token": "", "...": "method-specific"}, "app_id": "2014071800007097"}
 ```
 
 请求头：`accessToken`、`authToken`（登录后服务端下发，登录接口不需要这两个头）。
+
+SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
+
+- KDF 计数器从 **1** 开始（`ceil(len/256)` 字节拼接 `SM3(x2‖y2‖ct)`）；
+- 输出 `C1‖C2‖C3`，**不能带 `04` 前缀**（服务端解带前缀的密文会返回
+  `rtnFlag=500 NullPointerException`）。
 
 ## 2. 响应
 
@@ -36,12 +43,16 @@
 {"content": {"encryptData": "<hex>"}, "ret_code": 200, "ret_msg": "SUCCESS"}
 ```
 
-`content` 偶尔是**字符串**（例如 `checkLogin` 在会话过期返回 5026 时），集成里
-`_unwrap_body` 同时处理对象与字符串两种形态。
+`content` 偶尔是**字符串**（例如 `checkLogin` 返回 5026 时），集成里 `_unwrap_body`
+同时处理对象与字符串两种形态。
 
-响应 `encryptData` 的解密：前端 `doDecrypt` 使用一个并非可用 SM2 私钥的常量，实测无法
-按 SM2 还原；集成仅做 best-effort 的 SM4（ECB / CBC zero-IV）尝试，解不出来时保留原始
-`encryptData` 并将该次调用视为已接受（不当作失败）。真实设备上需要按其实际密钥修正。
+响应 `encryptData`（带 `04` 前缀）用前端 bundle 里的 SM2 私钥
+（`const.RESPONSE_SM2_PRIVATE_KEY`，公开常量，非用户凭据）解密，得到的是
+**base64 文本**，再 base64 解码为 JSON，例如：
+
+```json
+{"rtnFlag": "9999", "rtnMsg": "接口调用成功", "rtnData": {"accessToken": "...", "phone": "138****0000", "type": "F"}}
+```
 
 `ret_code != 200` 视为 HTTP 层错误；解析后的 `content` 中 `rtnFlag`：
 
@@ -50,44 +61,97 @@
 | `9999` | 成功 |
 | `7011` / `7016` | 未登录/会话失效 |
 | `7005` | 账号被禁用 |
-| `0000` | 业务错误 |
+| `0000` | 业务错误（如"请输入正确的手机号码"、"业务参数不全"） |
 | `0001` | 需要签署协议 |
-| `500` | 需要微信授权 |
-| `11` | 短信已发送（给 `sendSmslogin` 的响应） |
+| `500` | 需要微信授权（或服务端 NPE） |
+| `11` | 短信已发送（`sendSmslogin` 的响应） |
 
-## 3. 方法
+## 3. 方法（已核对真实方法名）
 
-| method | biz_content 字段 |
-| --- | --- |
-| `bangdao.xinao.sms.sendSmslogin` | `telnumber`, `task_source` |
-| `bangdao.xinao.user.login` | `phone`, `code`, `auth_code`, `app_id`, `register_type=h5`, `plat_uid`, `card=2` |
-| `bangdao.xinao.user.loginOut` | `register_type`, `app_id`, `auth_code` |
-| `bangdao.xinao.user.checkLogin` | `register_type`, `app_id`, `auth_code` |
-| `bangdao.xinao.user.getUserInfo` | `task_source` |
-| `bangdao.xinao.meter.userCardInfo` | `task_source` |
-| `bangdao.xinao.usercard.getUserCardList` | `task_source`, `query_type=1` |
-| `bangdao.xinao.meter.meterReading` | `task_source` |
-| `bangdao.xinao.meter.meterTrend` | `task_source` |
-| `bangdao.xinao.meter.meterOrderTrend` | `task_source` |
-| `bangdao.xinao.meter.paymentRecording` | `task_source` |
-| `bangdao.xinao.version.getVersionNum` | （空 biz） |
+| method | biz_content 字段 | 响应 rtnData 形状 |
+| --- | --- | --- |
+| `bangdao.xinao.sms.sendSmslogin` | `telnumber`, `task_source` | `rtnFlag="11"` 表示已发送 |
+| `bangdao.xinao.user.login` | `phone`, `code`, `auth_code=""`, `app_id`, `register_type=h5`, `plat_uid`, `card=2` | `{"accessToken","phone","type"}`（无 authToken/platUid/lStatus） |
+| `bangdao.xinao.auth.userAuth` | `access_token`, `auth_code=""`, `app_id`, `register_type` | `{"accessToken","lStatus","phone"}`，用于判活 |
+| `bangdao.xinao.user.loginOut` | `register_type`, `app_id`, `auth_code` | — |
+| `bangdao.xinao.user.getUserInfo` | `task_source`, `if_details="T"` | `{"cardInfo": ["键,值", ...], "isBindCard": "T"}` |
+| `bangdao.xinao.meter.userCardInfo` | `task_source` | 9999 无 rtnData |
+| `bangdao.xinao.usercard.getUserCardList` | `task_source`, `query_type=1` | `{"rows": [{"cardNo","isDefault","userCardId"}], "total"}` |
+| `bangdao.xinao.meter.meterReading` | `task_source` | CSV 字符串数组：首行表头，其后每行一次抄表 |
+| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费） |
+| `bangdao.xinao.meter.meterOrderTrend` | `task_source` | 预留 |
+| `bangdao.xinao.meter.paymentRecording` | `task_source` | CSV 字符串数组（过账日期,金额,备注） |
+| `bangdao.xinao.homePage.cardList` | （空） | `rtnData: []` |
+| `bangdao.xinao.version.getVersionNum` | （空） | `{"versionNum": "1.3", ...}` |
 
-登录成功后服务端在 `rtnData` 中返回 `accessToken`、`authToken`（以及可能的 `platUid`），
-集成保存到配置条目并在后续请求头中携带。
+注意：`bangdao.xinao.user.checkLogin` **在真实网关返回 `ret_code=5026`（后端服务未找到）**，
+集成改用 `bangdao.xinao.auth.userAuth` 判活。
+
+### 3.1 `getUserInfo` 的 `cardInfo`（`if_details="T"`）
+
+返回 15 行 `"键,值"` 字符串，例如：
+
+```
+卡号,0000000001
+姓名,*某
+地址,烟台市**区**路**栋**单元-0000号
+联系方式,138****0000
+所属营业厅,示例营业厅
+表底数,156
+余额,88元
+欠费,0元
+抄表方式,远程抄表
+抄表月份,每月
+当前气价,烟台天然气民用户价格3.28/3.88(300-420)/4.77(4口人)元/方
+是否代收保险费,是
+点火日期,2015年3月10日
+上次抄表日期,2026年12月15日
+上次抄表月均气量,13方
+```
+
+不带 `if_details` 时只返回前 5 行（卡号/姓名/地址/抄表方式/抄表月份）。
+`summary_from_payloads` 用 `api.key_value_pairs` 把该数组转成 dict 后按字段名取数，
+数值用 `parse_number` 去掉"元/方"后缀，日期用 `format_reading_date` 规整为
+`YYYY-MM-DD`。
+
+### 3.2 `getUserCardList`
+
+必须带 `query_type`（`1`/`2`/`3`/`all` 均可），否则返回 `rtnFlag="0000"`、
+`rtnMsg="业务参数不全"`。返回 `rows` 中每项为
+`{"cardNo": "0000000001", "isDefault": "T", "userCardId": "..."}`。
+
+### 3.3 `meterReading`
+
+`rtnData` 是 CSV 字符串数组（首行表头）：
+
+```
+抄表日期,表底数,用气量,气费,抄表方式
+2026年12月15日,156,13方,42.64元,远程抄表
+2026年11月15日,144,9方,29.52元,远程抄表
+...
+```
+
+`api.rows_from_table` 把表头与数据行配对成 dict 列表，`async_meter_reading`
+返回最近一行。
 
 ## 4. 前端常量（非用户凭据）
 
-- SM2 公钥：见 `custom_components/ytgas/const.py` 的 `SM2_PUBLIC_KEY`
-- 响应对称密钥常量：见 `const.py` 的 `RESPONSE_SM4_KEY`
-- `task_source`：`h5`（`sendSmslogin` 前端硬编码 `wechat`，但 H5 环境用 `h5`）
+- SM2 请求加密公钥：见 `const.py` 的 `SM2_PUBLIC_KEY`
+- 响应解密 SM2 私钥：见 `const.py` 的 `RESPONSE_SM2_PRIVATE_KEY`
+- `task_source`：`h5`（`sendSmslogin` 前端硬编码 `wechat`，但 H5 环境用 `h5` 可用）
 
-## 5. 未验证 / 待确认
+## 5. 已确认 / 待确认
 
-- **短信登录链路**：`sendSmslogin` 返回 `ret_code=200`，但测试手机号未收到短信，无法确认真实
-  用户是否可达；`rtnFlag="11"` 按"已发送"处理（另有 `9999` 也视为成功）。
-- **响应解密**：`content.encryptData` 的明文尚未确认可解，集成做 best-effort 尝试，解不出时
-  保留原始密文。若真实设备返回的解密结果字段名不同，需要按真实抓包修正 `summary_from_payloads`
-  的字段映射。
-- **字段名**：`cardNo/balance/owe/userName/address/status/meterNo/price/lastReading/readingTime`
-  等映射键来自前端页面渲染字段的推断，真实字段名以抓包为准。
-- `content` 不是合法 JSON 时按错误处理（`rtnFlag` 为空不再视为成功）。
+已在线确认：
+
+- 短信验证码发送（`sendSmslogin` → `rtnFlag=11`）与登录（`login` → `9999` + `accessToken`）；
+- `getUserInfo`（`if_details="T"`）、`getUserCardList`（`query_type`）、`meterReading`
+  的真实返回形状与字段名；
+- 响应解密链路（SM2 私钥 + base64 + JSON）。
+
+待确认：
+
+- `checkLogin` 的 5026 是方法名不存在还是权限问题，集成已改用 `userAuth` 判活；
+- 会话失效时的 `rtnFlag` 具体取值（`7011`/`7016` 来自前端推断，实测未触发）；
+- `meterTrend` / `meterOrderTrend` / `paymentRecording` 暂时未接入实体（只保留 API 方法）；
+- `content` 不是合法 JSON 时按错误处理（`rtnFlag` 为空不视为成功）。

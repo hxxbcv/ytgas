@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.parse
 from typing import Any
 
@@ -40,12 +41,13 @@ try:
         METHOD_METER_TREND,
         METHOD_PAYMENT_RECORD,
         METHOD_SEND_SMS_LOGIN,
+        METHOD_USER_AUTH,
         METHOD_USER_CARD_INFO,
         METHOD_USER_CARD_LIST,
         METHOD_USER_INFO,
         METHOD_VERSION,
         REGISTER_TYPE,
-        RESPONSE_SM4_KEY,
+        RESPONSE_SM2_PRIVATE_KEY,
         RTN_ACCOUNT_DISABLED,
         RTN_NEED_AGREEMENT,
         RTN_NOT_LOGGED_IN,
@@ -54,7 +56,7 @@ try:
         SM2_PUBLIC_KEY,
         TASK_SOURCE,
     )
-    from .crypto import sm2_encrypt, sm3, sm4_decrypt
+    from .crypto import sm2_decrypt, sm2_encrypt, sm3
 except ImportError:  # pragma: no cover - standalone scripts
     from const import (  # type: ignore[no-redef]
         APP_ID,
@@ -68,12 +70,13 @@ except ImportError:  # pragma: no cover - standalone scripts
         METHOD_METER_TREND,
         METHOD_PAYMENT_RECORD,
         METHOD_SEND_SMS_LOGIN,
+        METHOD_USER_AUTH,
         METHOD_USER_CARD_INFO,
         METHOD_USER_CARD_LIST,
         METHOD_USER_INFO,
         METHOD_VERSION,
         REGISTER_TYPE,
-        RESPONSE_SM4_KEY,
+        RESPONSE_SM2_PRIVATE_KEY,
         RTN_ACCOUNT_DISABLED,
         RTN_NEED_AGREEMENT,
         RTN_NOT_LOGGED_IN,
@@ -82,7 +85,7 @@ except ImportError:  # pragma: no cover - standalone scripts
         SM2_PUBLIC_KEY,
         TASK_SOURCE,
     )
-    from crypto import sm2_encrypt, sm3, sm4_decrypt  # type: ignore[no-redef]
+    from crypto import sm2_decrypt, sm2_encrypt, sm3  # type: ignore[no-redef]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,8 +96,6 @@ async def _read_error_body(resp: Any) -> str:
         text = await resp.text()
     except Exception:  # noqa: BLE001 - best-effort only
         return ""
-    import re
-
     text = re.sub(r"1\d{10}", "1**********", text)
     for key in ("accessToken", "authToken", "token", "phone", "mobile"):
         text = re.sub(
@@ -123,47 +124,30 @@ class YtGasApiError(YtGasError):
         self.message = message
 
 
-def _sm4_key() -> bytes | None:
-    """16-byte SM4 key derived from the front-end symmetric key constant."""
-    raw = (RESPONSE_SM4_KEY or "")[:32]
-    if len(raw) != 32:
-        return None
-    try:
-        return bytes.fromhex(raw)
-    except ValueError:
-        return None
-
-
 def decrypt_content(encrypt_data: str) -> dict[str, Any] | None:
-    """Best-effort response decryption.
+    """Decrypt ``content.encryptData`` like the H5 front end.
 
-    The front end does ``doDecrypt(encryptData.substr(2))`` with an SM4-like
-    key.  We try SM4 (ECB, then CBC/zero IV) and return ``None`` when the
-    ciphertext cannot be decoded — callers keep the raw value instead.
+    The front end calls ``sm2.doDecrypt(encryptData.substr(2), priv, 0)``
+    (base64 text -> JSON) with a private key that ships inside the public
+    bundle.  We mirror that with :func:`crypto.sm2_decrypt`; failures return
+    ``None`` so the caller keeps the raw envelope.
     """
     if not encrypt_data:
         return None
-    key = _sm4_key()
-    if key is None:
+    try:
+        plain = sm2_decrypt(encrypt_data, RESPONSE_SM2_PRIVATE_KEY)
+    except (ValueError, TypeError):
         return None
-    candidates = [encrypt_data]
-    if encrypt_data.startswith("04") and len(encrypt_data) > 2:
-        candidates.append(encrypt_data[2:])
-    for cand in candidates:
-        try:
-            raw = bytes.fromhex(cand)
-        except ValueError:
-            continue
-        if len(raw) < 16 or len(raw) % 16:
-            continue
-        try:
-            plain = sm4_decrypt(raw, key)
-            parsed = json.loads(plain.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
+    try:
+        text = plain.decode("utf-8")
+        if not text.lstrip().startswith("{"):
+            import base64
+
+            text = base64.b64decode(text).decode("utf-8")
+        parsed = json.loads(text)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def parse_rtn(body: dict[str, Any]) -> tuple[str, str, Any]:
@@ -225,7 +209,12 @@ class YtGasApi:
         """Build the form-encoded gateway request body (pure, unit-testable)."""
         biz = dict(biz or {})
         biz.setdefault("task_source", TASK_SOURCE)
-        payload = {"biz_content": {**biz, "app_id": APP_ID}}
+        # The H5 front end (BaseService.post) always adds the stored tokens to
+        # biz_content, even when empty, and puts app_id at the *outer* level:
+        # {"biz_content": {...biz, "auth_token": "", "access_token": ""}, "app_id": ...}.
+        biz.setdefault("auth_token", self.auth_token or "")
+        biz.setdefault("access_token", self.access_token or "")
+        payload = {"biz_content": biz, "app_id": APP_ID}
         plaintext = json.dumps(
             payload, ensure_ascii=False, separators=(",", ":")
         ).encode("utf-8")
@@ -345,24 +334,35 @@ class YtGasApi:
         )
 
     async def async_check_login(self) -> bool:
-        """Return True when the stored session is still valid."""
+        """Return True when the stored session is still valid.
+
+        ``bangdao.xinao.user.checkLogin`` 在真实网关返回 ``ret_code=5026``
+        （后端服务未找到），因此改用 ``getAuthToken``（auth.userAuth）判活：
+        带上当前 accessToken 调一次，能拿到 9999 即会话有效。
+        """
         try:
-            await self.call(
-                METHOD_CHECK_LOGIN,
+            data = await self.call_data(
+                METHOD_USER_AUTH,
                 {
-                    "register_type": REGISTER_TYPE,
-                    "app_id": APP_ID,
+                    "access_token": self.access_token,
                     "auth_code": "",
+                    "app_id": APP_ID,
+                    "register_type": REGISTER_TYPE,
                 },
             )
         except YtGasAuthError:
             return False
+        except YtGasApiError:
+            return False
+        if isinstance(data, dict):
+            self._apply_login_tokens(data)
         return True
 
     # ------------------------------- data --------------------------------- #
     async def async_user_info(self) -> dict[str, Any]:
+        """Card details; ``if_details="T"`` adds balance/owe/gas price/..."""
         data = await self.call_data(
-            METHOD_USER_INFO, {"task_source": TASK_SOURCE}
+            METHOD_USER_INFO, {"task_source": TASK_SOURCE, "if_details": "T"}
         )
         return data if isinstance(data, dict) else {}
 
@@ -379,7 +379,7 @@ class YtGasApi:
         if isinstance(data, list):
             return data
         if isinstance(data, dict):
-            for key in ("list", "cardList", "userCardList", "listData"):
+            for key in ("rows", "list", "cardList", "userCardList", "listData"):
                 value = data.get(key)
                 if isinstance(value, list):
                     return value
@@ -388,20 +388,27 @@ class YtGasApi:
     async def async_meter_reading(self) -> dict[str, Any]:
         """Latest meter reading.
 
-        The gateway may return the reading as a plain dict or wrap it in a
-        list (``listData`` / ``list`` / ``records`` / ``rows``); both shapes
-        are normalised to the first record so ``lastReading`` is not lost.
+        The live gateway returns ``rtnData`` as a list of CSV strings::
+
+            ["抄表日期,表底数,用气量,气费,抄表方式",
+             "2026年12月15日,156,13方,42.64元,远程抄表", ...]
+
+        i.e. a header row followed by one row per meter reading, newest
+        first.  A plain dict or a list of dicts is also accepted so the
+        normaliser stays tolerant of API drift.
         """
         data = await self.call_data(
             METHOD_METER_READING, {"task_source": TASK_SOURCE}
         )
         if isinstance(data, list):
-            return next((item for item in data if isinstance(item, dict)), {})
+            rows = rows_from_table(data)
+            return rows[0] if rows else {}
         if isinstance(data, dict):
             for key in ("listData", "list", "records", "rows"):
                 value = data.get(key)
                 if isinstance(value, list):
-                    return next((item for item in value if isinstance(item, dict)), data)
+                    rows = rows_from_table(value)
+                    return rows[0] if rows else data
             return data
         return {}
 
@@ -430,6 +437,91 @@ class YtGasApi:
 CARD_ID_KEYS = ("cardId", "card_id", "id", "userCardId", "userId")
 
 
+def _split_table_line(line: str) -> list[str]:
+    """Split one CSV line of the H5 tables on ascii or full-width commas."""
+    text = line.replace("，", ",")
+    return [part.strip() for part in text.split(",")]
+
+
+def rows_from_table(data: list[Any]) -> list[dict[str, Any]]:
+    """Normalise a CSV table (list of strings) or list of dicts to rows.
+
+    The live API returns ``rtnData`` as ``["表头,列2,...", "值1,值2,...", ...]``
+    (e.g. meterReading, paymentRecording, meterTrend).  The first line is the
+    header; every following line becomes a dict keyed by the header columns.
+    """
+    if not isinstance(data, list) or not data:
+        return []
+    if all(isinstance(item, dict) for item in data):
+        return [dict(item) for item in data]
+    lines = [item for item in data if isinstance(item, str) and item.strip()]
+    if not lines:
+        return []
+    header = _split_table_line(lines[0])
+    rows: list[dict[str, Any]] = []
+    for line in lines[1:]:
+        cells = _split_table_line(line)
+        if not cells or all(cell == "" for cell in cells):
+            continue
+        # pad short rows / drop extra cells so zip() never loses a value
+        cells += [""] * (len(header) - len(cells))
+        rows.append(dict(zip(header, cells)))
+    return rows
+
+
+def key_value_pairs(data: list[Any]) -> dict[str, str]:
+    """Parse ``["键,值", ...]`` (``cardInfo``) into a flat dict.
+
+    Live example: ``"余额,88元"`` -> ``{"余额": "88元"}``.  Items without a
+    comma (or non-strings) are ignored; the first occurrence of a key wins.
+    """
+    out: dict[str, str] = {}
+    if not isinstance(data, list):
+        return out
+    for item in data:
+        if not isinstance(item, str):
+            continue
+        key, sep, value = item.partition(",")
+        if not sep:
+            key, sep, value = item.partition("，")
+        if not sep:
+            continue
+        key = key.strip()
+        if not key or key in out:
+            continue
+        out[key] = value.strip()
+    return out
+
+
+def parse_number(value: Any) -> float | None:
+    """Extract the first number from strings like ``"88元"`` / ``"13方"``."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        match = re.search(r"-?\d+(?:\.\d+)?", value)
+        if match:
+            return float(match.group(0))
+    return None
+
+
+def format_reading_date(value: str) -> str:
+    """Normalise ``2026年12月15日`` / ``20261215`` to ``2026-12-15``."""
+    text = value.strip()
+    match = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", text)
+    if match:
+        year, month, day = match.groups()
+    else:
+        match = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", text)
+        if not match:
+            return text
+        year, month, day = match.groups()
+    return f"{year}-{int(month):02d}-{int(day):02d}"
+
+
 def pick_card(cards: list[dict[str, Any]], card_id: str | None) -> dict[str, Any] | None:
     """Pick the configured card, else the first/default one."""
     if not cards:
@@ -455,15 +547,40 @@ def card_id_of(card: dict[str, Any] | None) -> str:
     return ""
 
 
+def _detail_lookup(details: dict[str, str], *names: str) -> str:
+    """Return the first non-empty value among the known aliases of a label."""
+    for name in names:
+        value = details.get(name)
+        if value not in (None, ""):
+            return value
+    return ""
+
+
 def summary_from_payloads(
     card: dict[str, Any] | None,
     user_info: dict[str, Any] | None = None,
     meter: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Flatten the nested payloads into the values the entities read."""
+    """Flatten the nested payloads into the values the entities read.
+
+    The live ``getUserInfo`` (``if_details="T"``) returns
+    ``rtnData.cardInfo`` as a list of ``"键,值"`` strings; a plain dict is
+    still accepted for forward/backward compatibility.  ``meter`` is the
+    first row of the meterReading CSV table (see :meth:`YtGasApiClient.
+    async_meter_reading`).
+    """
     card = card or {}
     user_info = user_info or {}
     meter = meter or {}
+
+    details_raw = user_info.get("cardInfo")
+    if isinstance(details_raw, list):
+        details = key_value_pairs(details_raw)
+    elif isinstance(details_raw, dict):
+        details = {str(k): str(v) for k, v in details_raw.items()}
+    else:
+        details = {}
+
     out: dict[str, Any] = {}
     for target, source, keys in (
         ("card_no", card, ("cardNo", "card_no")),
@@ -484,8 +601,54 @@ def summary_from_payloads(
             if value not in (None, ""):
                 out[target] = value
                 break
-    for key in ("balance", "owe", "gas_price", "last_reading"):
+
+    # --- cardInfo "键,值" details (live API, with if_details="T") --------- #
+    detail_fields = (
+        ("card_no", ("卡号",)),
+        ("balance", ("余额",)),
+        ("owe", ("欠费",)),
+        ("user_name", ("姓名",)),
+        ("address", ("地址",)),
+        ("phone", ("联系方式",)),
+        ("meter_no", ("表号", "燃气表号")),
+        ("last_reading", ("表底数",)),
+        ("last_reading_period", ("上次抄表日期",)),
+        ("gas_price", ("当前气价",)),
+        ("average_usage", ("上次抄表月均气量",)),
+        ("branch", ("所属营业厅",)),
+        ("lighter_date", ("点火日期",)),
+        ("reading_mode", ("抄表方式",)),
+        ("reading_month", ("抄表月份",)),
+        ("insurance", ("是否代收保险费",)),
+    )
+    for target, names in detail_fields:
+        if out.get(target) not in (None, ""):
+            continue
+        value = _detail_lookup(details, *names)
+        if value:
+            out[target] = value
+
+    # --- meterReading CSV first row --------------------------------------- #
+    if isinstance(meter, dict):
+        for target, names in (
+            ("last_reading", ("表底数",)),
+            ("last_reading_period", ("抄表日期",)),
+            ("last_usage", ("用气量",)),
+            ("last_fee", ("气费",)),
+            ("reading_mode", ("抄表方式",)),
+        ):
+            if out.get(target) not in (None, ""):
+                continue
+            value = _detail_lookup(meter, *names)
+            if value:
+                out[target] = value
+
+    for key in ("balance", "owe", "gas_price", "last_reading", "last_usage", "last_fee", "average_usage"):
         if key in out:
-            num = _as_int(out[key])
+            num = parse_number(out[key])
             out[key] = num if num is not None else out[key]
+    if out.get("last_reading_period"):
+        out["last_reading_period"] = format_reading_date(str(out["last_reading_period"]))
+    if "isBindCard" in user_info:
+        out["is_bind_card"] = user_info.get("isBindCard")
     return out

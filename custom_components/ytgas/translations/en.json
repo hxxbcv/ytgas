@@ -77,6 +77,24 @@
       },
       "last_reading_period": {
         "name": "Last meter reading time"
+      },
+      "last_usage": {
+        "name": "Last billing period usage"
+      },
+      "last_fee": {
+        "name": "Last billing period fee"
+      },
+      "average_usage": {
+        "name": "Average monthly usage"
+      },
+      "branch": {
+        "name": "Service branch"
+      },
+      "reading_mode": {
+        "name": "Meter reading mode"
+      },
+      "lighter_date": {
+        "name": "Gas ignition date"
       }
     }
   }

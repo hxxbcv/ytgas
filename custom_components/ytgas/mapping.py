@@ -95,6 +95,60 @@ ENTITIES: list[dict] = [
         "icon": "mdi:calendar-clock",
     },
     {
+        "key": "last_usage",
+        "translation_key": "last_usage",
+        "name": "本期用气量",
+        "kind": "sensor",
+        "unit": "m³",
+        "device_class": "gas",
+        "state_class": "total_increasing",
+        "precision": 2,
+        "icon": "mdi:gas-cylinder",
+    },
+    {
+        "key": "last_fee",
+        "translation_key": "last_fee",
+        "name": "本期气费",
+        "kind": "sensor",
+        "unit": "CNY",
+        "device_class": "monetary",
+        "state_class": "total_increasing",
+        "precision": 2,
+        "icon": "mdi:cash-check",
+    },
+    {
+        "key": "average_usage",
+        "translation_key": "average_usage",
+        "name": "月均气量",
+        "kind": "sensor",
+        "unit": "m³",
+        "device_class": "gas",
+        "state_class": "measurement",
+        "precision": 2,
+        "icon": "mdi:chart-line",
+    },
+    {
+        "key": "branch",
+        "translation_key": "branch",
+        "name": "所属营业厅",
+        "kind": "sensor",
+        "icon": "mdi:office-building",
+    },
+    {
+        "key": "reading_mode",
+        "translation_key": "reading_mode",
+        "name": "抄表方式",
+        "kind": "sensor",
+        "icon": "mdi:book-open-page-variant",
+    },
+    {
+        "key": "lighter_date",
+        "translation_key": "lighter_date",
+        "name": "点火日期",
+        "kind": "sensor",
+        "icon": "mdi:fire-circle",
+    },
+    {
         "key": "is_owe",
         "translation_key": "is_owe",
         "name": "是否欠费",
@@ -124,7 +178,7 @@ def to_state(entity: dict, payload: dict) -> tuple[object, dict]:
             value = 0.0
         return ("on" if value > 0 else "off"), {ATTR_RAW_VALUE: owe}
     value = payload.get(key)
-    if key in ("balance", "owe", "gas_price", "last_reading"):
+    if key in ("balance", "owe", "gas_price", "last_reading", "last_usage", "last_fee", "average_usage"):
         if value is not None:
             try:
                 value = float(value)
