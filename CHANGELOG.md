@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+- 新增「本年度燃气费」实体：按本年度累计用气量与居民阶梯气价累进估算（≤300 m³ 3.28 元/m³、300–420 m³ 3.88 元/m³、>420 m³ 4.77 元/m³，年度累计、不结转）
+- 阶梯气价常量集中到 `const.py`（`GAS_TIER*`），便于政策调整时修改
+- 更换集成 logo：由仓库提供的 `logo.WEBP` 生成 256px 图标与 512px 品牌图（`brand/icon.png`、`brand/dark_icon.png`、`brand/logo.png`、`brand/dark_logo.png`、根 `icon.png`），删除旧占位图与源 WEBP
+- 文档与测试同步（README、PROTOCOL 3.3/3.4、77 项离线测试）
+
 ## 0.1.4
 
 - 修复「本年度用气量」不准确：`meterTrend` 实测仅返回最近若干个月，不能覆盖全年

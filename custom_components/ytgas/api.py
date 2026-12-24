@@ -34,6 +34,11 @@ try:
     from .const import (
         APP_ID,
         CARD_TYPE,
+        GAS_TIER1_LIMIT,
+        GAS_TIER1_PRICE,
+        GAS_TIER2_LIMIT,
+        GAS_TIER2_PRICE,
+        GAS_TIER3_PRICE,
         GATEWAY_URL,
         METHOD_BILL_DETAIL,
         METHOD_LOGIN,
@@ -62,6 +67,11 @@ except ImportError:  # pragma: no cover - standalone scripts
     from const import (  # type: ignore[no-redef]
         APP_ID,
         CARD_TYPE,
+        GAS_TIER1_LIMIT,
+        GAS_TIER1_PRICE,
+        GAS_TIER2_LIMIT,
+        GAS_TIER2_PRICE,
+        GAS_TIER3_PRICE,
         GATEWAY_URL,
         METHOD_BILL_DETAIL,
         METHOD_LOGIN,
@@ -619,6 +629,23 @@ def year_usage_from_readings(
     return usage_total if seen else None
 
 
+def year_fee_from_usage(usage: Any) -> float | None:
+    """Estimate the year-to-date gas fee from annual cumulative usage.
+
+    Progressive (累进) tier pricing: the first 300 m³ at 3.28 CNY/m³, the
+    next 120 m³ at 3.88, and everything above 420 m³ at 4.77.  Returns
+    ``None`` for a missing/invalid/negative usage.
+    """
+    num = parse_number(usage)
+    if num is None or num < 0:
+        return None
+    tier1 = min(num, GAS_TIER1_LIMIT)
+    tier2 = min(max(num - GAS_TIER1_LIMIT, 0.0), GAS_TIER2_LIMIT - GAS_TIER1_LIMIT)
+    tier3 = max(num - GAS_TIER2_LIMIT, 0.0)
+    fee = tier1 * GAS_TIER1_PRICE + tier2 * GAS_TIER2_PRICE + tier3 * GAS_TIER3_PRICE
+    return round(fee, 2)
+
+
 def _meter_rows(meter: Any) -> list[dict[str, Any]]:
     """Normalise a single meter dict or a list of rows to a list of dicts."""
     if isinstance(meter, list):
@@ -753,6 +780,9 @@ def summary_from_payloads(
     year_usage = year_usage_from_readings(meter_rows)
     if year_usage is not None:
         out["year_usage"] = year_usage
+        year_fee = year_fee_from_usage(year_usage)
+        if year_fee is not None:
+            out["year_fee"] = year_fee
 
     for key in (
         "balance",
@@ -763,6 +793,7 @@ def summary_from_payloads(
         "last_fee",
         "average_usage",
         "year_usage",
+        "year_fee",
     ):
         if key in out:
             num = parse_number(out[key])

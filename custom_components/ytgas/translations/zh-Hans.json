@@ -81,6 +81,9 @@
       "year_usage": {
         "name": "本年度用气量"
       },
+      "year_fee": {
+        "name": "本年度燃气费"
+      },
       "average_usage": {
         "name": "月均气量"
       },

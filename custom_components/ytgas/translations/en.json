@@ -81,6 +81,9 @@
       "year_usage": {
         "name": "Year-to-date gas usage"
       },
+      "year_fee": {
+        "name": "Year-to-date gas fee"
+      },
       "average_usage": {
         "name": "Average monthly usage"
       },

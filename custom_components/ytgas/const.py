@@ -60,3 +60,13 @@ MIN_UPDATE_INTERVAL = 300
 MAX_UPDATE_INTERVAL = 86400
 
 ATTR_RAW_VALUE = "raw_value"
+
+# --- 居民阶梯气价（烟台市区，年度累计，4 口人及以下） -------------------------
+# 第一档年用气量 300 m³ 以内（含）3.28 元/m³；第二档 300-420 m³（含）3.88 元/m³；
+# 第三档 420 m³ 以上 4.77 元/m³。各档按累进方式计费（前档用完后超出部分进入下档），
+# 年度周期之间不累计、不结转。户籍人口超过 4 人的家庭另有气量基数政策，未纳入。
+GAS_TIER1_LIMIT = 300.0
+GAS_TIER2_LIMIT = 420.0
+GAS_TIER1_PRICE = 3.28
+GAS_TIER2_PRICE = 3.88
+GAS_TIER3_PRICE = 4.77

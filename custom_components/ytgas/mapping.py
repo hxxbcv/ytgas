@@ -114,6 +114,17 @@ ENTITIES: list[dict] = [
         "icon": "mdi:calendar-month",
     },
     {
+        "key": "year_fee",
+        "translation_key": "year_fee",
+        "name": "本年度燃气费",
+        "kind": "sensor",
+        "unit": "CNY",
+        "device_class": "monetary",
+        "state_class": "total",
+        "precision": 2,
+        "icon": "mdi:receipt-text",
+    },
+    {
         "key": "average_usage",
         "translation_key": "average_usage",
         "name": "月均气量",
@@ -184,6 +195,7 @@ def to_state(entity: dict, payload: dict) -> tuple[object, dict]:
         "last_fee",
         "average_usage",
         "year_usage",
+        "year_fee",
     ):
         if value is not None:
             try:

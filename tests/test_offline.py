@@ -306,6 +306,38 @@ class TestApi(unittest.TestCase):
         summary = api.summary_from_payloads({}, {}, row)
         self.assertEqual(summary["year_usage"], 13.0)
 
+    def test_year_fee_from_usage_is_progressive(self):
+        # 第一档 0-300 m³ @3.28；第二档 300-420 m³ @3.88；第三档 >420 m³ @4.77
+        self.assertEqual(api.year_fee_from_usage(0), 0.0)
+        self.assertEqual(api.year_fee_from_usage(96), 314.88)
+        self.assertEqual(api.year_fee_from_usage(300), 984.0)
+        self.assertEqual(api.year_fee_from_usage(420), 1449.6)
+        self.assertEqual(api.year_fee_from_usage(500), 1831.2)
+        self.assertIsNone(api.year_fee_from_usage(None))
+        self.assertIsNone(api.year_fee_from_usage(-1))
+        self.assertIsNone(api.year_fee_from_usage("abc"))
+
+    def test_summary_year_fee_follows_year_usage(self):
+        this_year = date.today().year
+        last_year = this_year - 1
+        rows = api.rows_from_table(
+            [
+                "抄表日期,表底数,用气量,气费,抄表方式",
+                f"{this_year}年12月16日,296,13方,42.64元,远程抄表",
+                f"{last_year}年12月16日,200,11方,36.08元,远程抄表",
+            ]
+        )
+        summary = api.summary_from_payloads({}, {}, rows)
+        self.assertEqual(summary["year_usage"], 96.0)
+        self.assertEqual(summary["year_fee"], 314.88)
+
+    def test_year_fee_absent_when_no_year_usage(self):
+        rows = api.rows_from_table(
+            ["抄表日期,表底数,用气量,气费,抄表方式", "1999年12月15日,1,1方,3.28元,远程抄表"]
+        )
+        summary = api.summary_from_payloads({}, {}, rows)
+        self.assertNotIn("year_fee", summary)
+
     def test_apply_login_tokens_keeps_numeric_plat_uid(self):
         client = api.YtGasApi(None)
         client._apply_login_tokens({"platUid": 12345, "accessToken": "a", "authToken": "b"})

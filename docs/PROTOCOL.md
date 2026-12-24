@@ -78,7 +78,7 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 | `bangdao.xinao.meter.userCardInfo` | `task_source` | 9999 无 rtnData |
 | `bangdao.xinao.usercard.getUserCardList` | `task_source`, `query_type=1` | `{"rows": [{"cardNo","isDefault","userCardId"}], "total"}` |
 | `bangdao.xinao.meter.meterReading` | `task_source` | CSV 字符串数组：首行表头，其后每行一次抄表 |
-| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费），仅当年抄表记录，用于 `year_usage` |
+| `bangdao.xinao.meter.meterTrend` | `task_source` | CSV 字符串数组（抄表日期,燃气量,燃气费），实测仅最近若干个月，未接入（预留） |
 | `bangdao.xinao.meter.meterOrderTrend` | `task_source` | 预留 |
 | `bangdao.xinao.meter.paymentRecording` | `task_source` | CSV 字符串数组（过账日期,金额,备注） |
 | `bangdao.xinao.homePage.cardList` | （空） | `rtnData: []` |
@@ -142,6 +142,15 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
    若当年任一条读数小于基线（换表/归零），则退回第 2 步；
 2. 兜底：把当年各行「用气量」相加。
 
+「本年度燃气费」（`year_fee`）不来自网关字段，由 `api.year_fee_from_usage` 按本年度
+用气量做阶梯累进估算（烟台市区居民阶梯气价：≤300 m³ 3.28 元/m³、300–420 m³ 3.88 元/m³、
+>420 m³ 4.77 元/m³，年度累计、周期之间不结转）。该价格政策为外部规则、非接口数据，
+以 4 口人及以下户籍为基准；人口超过 4 人的气量基数政策未纳入。来源参考：
+[烟台市发改委通知](https://www.yantai.gov.cn/art/2025/10/9/art_99956_75017.html)、
+[烟台新奥燃气价格表](https://www.ytgas.com/newsdetail-194show.html)（2026-12 检索），
+以燃气公司实际结算为准。此处 `year_usage` 按日历年累计表底差值，燃气公司的结算年度
+（抄表年度）边界可能不同，年初/结算日附近 `year_fee` 仅为估算。
+
 ### 3.4 `meterTrend`
 
 `rtnData` 同样是 CSV 字符串数组（新→旧），列名与 `meterReading` 不同：
@@ -156,6 +165,7 @@ SM2 加密实现必须与 `sm-crypto` 的 `doEncrypt(plain, pub, 0)` 一致：
 实测该接口只返回最近若干个月，**不是完整年度**，因此
 不再用于 `year_usage`，保留为未接入的预留方法（`async_meter_trend`）。
 `year_usage` 改由 3.3 的 `meterReading` 全历史按表底数差值计算；
+`year_fee` 由 `year_usage` 按阶梯气价累进估算（见 3.3）；
 `gas_price` 若缺失则用 `当前气价` 文本里的首个价格兜底。
 
 ## 4. 前端常量（非用户凭据）
