@@ -14,6 +14,7 @@ REDACT_KEYS = {
     "mobile", "phone", "telnumber", "sign", "encryptdata",
     "sms_code", "code", "user_id", "userid", "card_no", "cardno", "card_id", "cardid",
     "user_name", "username", "address", "meter_no", "meterno", "useridcard",
+    "metadata", "statusinfo", "status_info",
 }
 
 

@@ -23,6 +23,7 @@ CARD_TYPE = "2"
 METHOD_SEND_SMS_LOGIN = "bangdao.xinao.sms.sendSmslogin"
 METHOD_LOGIN = "bangdao.xinao.user.login"
 METHOD_LOGOUT = "bangdao.xinao.user.loginOut"
+# 真实网关对 checkLogin 返回 ret_code=5026（后端服务未找到）；仅历史/测试保留，判活改用 METHOD_USER_AUTH
 METHOD_CHECK_LOGIN = "bangdao.xinao.user.checkLogin"
 # 真实网关上 checkLogin 返回 ret_code=5026（后端服务未找到），改用 userAuth 判活
 METHOD_USER_AUTH = "bangdao.xinao.auth.userAuth"

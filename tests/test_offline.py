@@ -63,12 +63,6 @@ class TestCrypto(unittest.TestCase):
             "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732",
         )
 
-    def test_sm4_decrypt_ecb(self):
-        key = bytes.fromhex("0123456789abcdeffedcba9876543210")
-        out = crypto._Sm4.decrypt_ecb(b"\x00" * 16, key)
-        self.assertEqual(len(out), 16)
-        self.assertEqual(crypto._Sm4.decrypt_cbc(b"\x00" * 16, key, b"\x00" * 16), out)
-
     def test_sm2_encrypt_shape(self):
         # sm-crypto mode 0 output is C1C2C3 *without* an "04" prefix; the
         # gateway rejects a prefixed ciphertext, so assert the opposite.
@@ -186,7 +180,7 @@ class TestApi(unittest.TestCase):
             "地址,烟台市**区**路**栋**单元-0000号",
             "余额,88元",
             "欠费,0元",
-            "当前气价,烟台天然气民用户价格3.28/3.88(300-420)/4.77(4口人)元/方",
+            "当前气价,烟台天然气民用户价格 3.28/3.88/4.77 元/方（阶梯价规则示例）",
         ]
         details = api.key_value_pairs(card_info)
         self.assertEqual(details["卡号"], "0000000001")
@@ -194,6 +188,18 @@ class TestApi(unittest.TestCase):
         # a value containing commas must keep everything after the first comma
         self.assertIn("3.28/3.88", details["当前气价"])
         self.assertEqual(api.key_value_pairs(["no-comma", 123]), {})
+
+    def test_rows_from_table_duplicate_header_columns(self):
+        rows = api.rows_from_table(["a,b,b", "1,2,3"])
+        self.assertEqual(rows, [{"a": "1", "b": "2", "b_3": "3"}])
+
+    def test_parse_number_tolerates_thousands_separator(self):
+        self.assertEqual(api.parse_number("1,234.5"), 1234.5)
+        self.assertIsNone(api.parse_number(True))
+
+    def test_format_reading_date_edge_cases(self):
+        self.assertEqual(api.format_reading_date("2026/1/5 00:00:00"), "2026-01-05")
+        self.assertEqual(api.format_reading_date("无"), "无")
 
     def test_parse_number_and_date(self):
         self.assertEqual(api.parse_number("88元"), 88.0)
@@ -217,7 +223,7 @@ class TestApi(unittest.TestCase):
             "欠费,0元",
             "抄表方式,远程抄表",
             "抄表月份,每月",
-            "当前气价,烟台天然气民用户价格3.28/3.88(300-420)/4.77(4口人)元/方",
+            "当前气价,烟台天然气民用户价格 3.28/3.88/4.77 元/方（阶梯价规则示例）",
             "是否代收保险费,是",
             "点火日期,2015年3月10日",
             "上次抄表日期,2026年12月15日",

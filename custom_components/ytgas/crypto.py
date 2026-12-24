@@ -1,12 +1,13 @@
-"""SM2 / SM3 / SM4 helpers for the 烟台新奥燃气 gateway.
+"""SM2 / SM3 helpers for the 烟台新奥燃气 gateway.
 
 Pure standard library (no third-party deps, no ``cryptography``), because Home
 Assistant's runtime has no SM crypto build and the gateway requires SM2 for
 request encryption plus SM3 for the request signature.
 
-The implementation is copied from the public GM/T 0003 / GM/T 0004 standards;
-the client only needs *encryption* (request) and SM3 hashing (signature).
-Response decryption is not guaranteed to be available (see docs/PROTOCOL.md).
+The implementation follows the public GM/T 0003 / GM/T 0004 standards.  The
+client uses :func:`sm2_encrypt` for requests, :func:`sm3` for signatures and
+:func:`sm2_decrypt` for gateway responses (the response key is a public
+front-end constant, see ``const.RESPONSE_SM2_PRIVATE_KEY``).
 """
 from __future__ import annotations
 
@@ -176,116 +177,3 @@ def sm2_decrypt(cipher_hex: str, private_key_hex: str) -> bytes:
         if bytes.fromhex(sm3(x2 + plain + y2)) == c3:
             return plain
     raise ValueError("SM2 digest mismatch")
-
-
-class _Sm4:
-    """Minimal SM4 (ECB/CBC, PKCS#7) used only to try response decryption."""
-
-    _SBOX = (
-        214, 144, 233, 254, 204, 225, 61, 183, 22, 182, 20, 194, 40, 251, 44, 5,
-        43, 103, 154, 118, 42, 190, 4, 195, 170, 68, 19, 38, 73, 134, 6, 153,
-        156, 66, 80, 244, 145, 239, 152, 122, 51, 84, 11, 67, 237, 207, 172, 98,
-        228, 179, 28, 169, 201, 8, 232, 149, 128, 223, 148, 250, 117, 143, 63, 166,
-        71, 7, 167, 252, 243, 115, 23, 186, 131, 89, 60, 25, 230, 133, 79, 168,
-        104, 107, 129, 178, 113, 100, 218, 139, 248, 235, 15, 75, 112, 86, 157, 53,
-        30, 36, 14, 94, 99, 88, 209, 162, 37, 34, 124, 59, 1, 33, 120, 135,
-        212, 0, 70, 87, 159, 211, 39, 82, 76, 54, 2, 231, 160, 196, 200, 158,
-        234, 191, 138, 210, 64, 199, 56, 181, 163, 247, 242, 206, 249, 97, 21, 161,
-        224, 174, 93, 164, 155, 52, 26, 85, 173, 147, 50, 48, 245, 140, 177, 227,
-        29, 246, 226, 46, 130, 102, 202, 96, 192, 41, 35, 171, 13, 83, 78, 111,
-        213, 219, 55, 69, 222, 253, 142, 47, 3, 255, 106, 114, 109, 108, 91, 81,
-        141, 27, 175, 146, 187, 221, 188, 127, 17, 217, 92, 65, 31, 16, 90, 216,
-        10, 193, 49, 136, 165, 205, 123, 189, 45, 116, 208, 18, 184, 229, 180, 176,
-        137, 105, 151, 74, 12, 150, 119, 126, 101, 185, 241, 9, 197, 110, 198, 132,
-        24, 240, 125, 236, 58, 220, 77, 32, 121, 238, 95, 62, 215, 203, 57, 72,
-    )
-    _FK = (0xA3B1BAC6, 0x56AA3350, 0x677D9197, 0xB27022DC)
-
-    @staticmethod
-    def _rol(x: int, n: int) -> int:
-        n &= 31
-        return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF if n else x & 0xFFFFFFFF
-
-    @classmethod
-    def _sbox(cls, x: int) -> int:
-        return (
-            cls._SBOX[(x >> 24) & 0xFF] << 24
-            | cls._SBOX[(x >> 16) & 0xFF] << 16
-            | cls._SBOX[(x >> 8) & 0xFF] << 8
-            | cls._SBOX[x & 0xFF]
-        )
-
-    @classmethod
-    def _ck(cls, i: int) -> int:
-        v = 0
-        for j in range(4):
-            v = (v << 8) | (((4 * i + j) * 7) % 256)
-        return v
-
-    @classmethod
-    def _key_schedule(cls, key: bytes) -> list[int]:
-        if len(key) != 16:
-            raise ValueError("sm4 key must be 16 bytes")
-        k = [int.from_bytes(key[4 * i:4 * i + 4], "big") ^ cls._FK[i] for i in range(4)]
-        rk = []
-        for i in range(32):
-            t = cls._sbox(k[1] ^ k[2] ^ k[3] ^ cls._ck(i))
-            t = t ^ cls._rol(t, 13) ^ cls._rol(t, 23)
-            k0 = k[0] ^ t
-            k = [k[1], k[2], k[3], k0]
-            rk.append(k0)
-        return rk
-
-    @classmethod
-    def _block(cls, block: bytes, rk: list[int]) -> bytes:
-        x = [int.from_bytes(block[4 * i:4 * i + 4], "big") for i in range(4)]
-        for i in range(32):
-            t = cls._sbox(x[1] ^ x[2] ^ x[3] ^ rk[i])
-            t = t ^ cls._rol(t, 2) ^ cls._rol(t, 10) ^ cls._rol(t, 18) ^ cls._rol(t, 24)
-            x = [x[1], x[2], x[3], x[0] ^ t]
-        return b"".join(int(v).to_bytes(4, "big") for v in reversed(x))
-
-    @classmethod
-    def decrypt_ecb(cls, data: bytes, key: bytes) -> bytes:
-        rk = cls._key_schedule(key)
-        out = bytearray()
-        for i in range(0, len(data) - len(data) % 16, 16):
-            out += cls._block(data[i:i + 16], rk)
-        return bytes(out)
-
-    @classmethod
-    def decrypt_cbc(cls, data: bytes, key: bytes, iv: bytes) -> bytes:
-        rk = cls._key_schedule(key)
-        prev = iv
-        out = bytearray()
-        for i in range(0, len(data) - len(data) % 16, 16):
-            block = data[i:i + 16]
-            plain = bytes(a ^ b for a, b in zip(cls._block(block, rk), prev))
-            out += plain
-            prev = block
-        return bytes(out)
-
-
-def _pkcs7_unpad(data: bytes) -> bytes:
-    if not data:
-        return data
-    n = data[-1]
-    if n == 0 or n > 16:
-        return data
-    return data[:-n]
-
-
-def sm4_decrypt(data: bytes, key: bytes) -> bytes:
-    """Try ECB then CBC(zero IV), removing PKCS#7 padding."""
-    for fn in (
-        lambda d: _Sm4.decrypt_ecb(d, key),
-        lambda d: _Sm4.decrypt_cbc(d, key, b"\x00" * 16),
-    ):
-        try:
-            plain = fn(data)
-        except Exception:  # noqa: BLE001 - try the next mode
-            continue
-        unpadded = _pkcs7_unpad(plain)
-        if unpadded:
-            return unpadded
-    raise ValueError("SM4 decrypt failed")

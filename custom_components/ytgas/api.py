@@ -17,6 +17,7 @@ the call is treated as "accepted" rather than "failed".
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -34,7 +35,6 @@ try:
         CARD_TYPE,
         GATEWAY_URL,
         METHOD_BILL_DETAIL,
-        METHOD_CHECK_LOGIN,
         METHOD_LOGIN,
         METHOD_LOGOUT,
         METHOD_METER_READING,
@@ -63,7 +63,6 @@ except ImportError:  # pragma: no cover - standalone scripts
         CARD_TYPE,
         GATEWAY_URL,
         METHOD_BILL_DETAIL,
-        METHOD_CHECK_LOGIN,
         METHOD_LOGIN,
         METHOD_LOGOUT,
         METHOD_METER_READING,
@@ -141,8 +140,6 @@ def decrypt_content(encrypt_data: str) -> dict[str, Any] | None:
     try:
         text = plain.decode("utf-8")
         if not text.lstrip().startswith("{"):
-            import base64
-
             text = base64.b64decode(text).decode("utf-8")
         parsed = json.loads(text)
     except (ValueError, UnicodeDecodeError):
@@ -176,14 +173,6 @@ def _unwrap_body(data: dict[str, Any]) -> dict[str, Any]:
             content = decrypted
     return content
 
-
-def _as_int(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 class YtGasApi:
@@ -339,6 +328,11 @@ class YtGasApi:
         ``bangdao.xinao.user.checkLogin`` 在真实网关返回 ``ret_code=5026``
         （后端服务未找到），因此改用 ``getAuthToken``（auth.userAuth）判活：
         带上当前 accessToken 调一次，能拿到 9999 即会话有效。
+
+        注意：判活成功后服务端可能轮换 ``accessToken``，本方法只会更新
+        内存里的 ``self.access_token``；集成目前不调用它（轮询直接调数据
+        接口按 401/7011/7016 判失效），如需启用请自行把新 token 写回
+        ``entry.data``。
         """
         try:
             data = await self.call_data(
@@ -463,9 +457,14 @@ def rows_from_table(data: list[Any]) -> list[dict[str, Any]]:
         cells = _split_table_line(line)
         if not cells or all(cell == "" for cell in cells):
             continue
-        # pad short rows / drop extra cells so zip() never loses a value
+        # pad short rows; columns beyond the header length are dropped
         cells += [""] * (len(header) - len(cells))
-        rows.append(dict(zip(header, cells)))
+        row: dict[str, Any] = {}
+        for index, (name, value) in enumerate(zip(header, cells)):
+            # duplicate header columns must not overwrite each other
+            key = name if name not in row else f"{name}_{index + 1}"
+            row[key] = value
+        rows.append(row)
     return rows
 
 
@@ -502,7 +501,9 @@ def parse_number(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
-        match = re.search(r"-?\d+(?:\.\d+)?", value)
+        # tolerate thousands separators such as "1,234.5"
+        cleaned = value.replace(",", "")
+        match = re.search(r"-?\d+(?:\.\d+)?", cleaned)
         if match:
             return float(match.group(0))
     return None
